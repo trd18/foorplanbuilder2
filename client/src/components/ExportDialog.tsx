@@ -25,6 +25,7 @@ export function ExportDialog({ open, onOpenChange, onExport }: ExportDialogProps
   const [dpi, setDpi] = useState<ExportDPI>('300');
   const [includeGrid, setIncludeGrid] = useState(false);
   const [includeMeasurements, setIncludeMeasurements] = useState(true);
+  const [includeSkins, setIncludeSkins] = useState(true);
 
   const handleExport = () => {
     onExport({
@@ -32,6 +33,7 @@ export function ExportDialog({ open, onOpenChange, onExport }: ExportDialogProps
       dpi,
       includeGrid,
       includeMeasurements,
+      includeSkins,
     });
     onOpenChange(false);
   };
@@ -152,6 +154,23 @@ export function ExportDialog({ open, onOpenChange, onExport }: ExportDialogProps
                 checked={includeMeasurements}
                 onCheckedChange={setIncludeMeasurements}
                 data-testid="switch-include-measurements"
+              />
+            </div>
+
+            <div className="flex items-center justify-between">
+              <div className="flex flex-col">
+                <Label htmlFor="include-skins" className="text-sm">
+                  Include Visual Skins
+                </Label>
+                <span className="text-xs text-muted-foreground">
+                  {includeSkins ? 'User-friendly version with textures' : 'Code line structure only (0.25mm lines)'}
+                </span>
+              </div>
+              <Switch
+                id="include-skins"
+                checked={includeSkins}
+                onCheckedChange={setIncludeSkins}
+                data-testid="switch-include-skins"
               />
             </div>
           </div>

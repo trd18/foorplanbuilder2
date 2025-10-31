@@ -63,6 +63,50 @@ export const Door = z.object({
 export type Door = z.infer<typeof Door>;
 
 // ============================================
+// DRIVEWAY TYPES
+// ============================================
+
+export const DrivewayWidth = z.enum(['single', 'double', 'triple']);
+export type DrivewayWidth = z.infer<typeof DrivewayWidth>;
+
+export const DrivewaySurface = z.enum(['concrete', 'pebbles', 'brick', 'stone']);
+export type DrivewaySurface = z.infer<typeof DrivewaySurface>;
+
+export const Driveway = z.object({
+  id: z.string(),
+  widthType: DrivewayWidth,
+  surfaceType: DrivewaySurface,
+  vertices: z.array(Point), // 4 vertices forming a rectangle
+  rotation: z.number().default(0),
+  layer: z.literal('driveway'),
+});
+export type Driveway = z.infer<typeof Driveway>;
+
+// Driveway width in feet based on type
+export const DRIVEWAY_WIDTHS = {
+  'single': 8,   // Single car driveway: 8 feet
+  'double': 16,  // Double car driveway: 16 feet
+  'triple': 24,  // Triple car driveway: 24 feet
+} as const;
+
+// ============================================
+// PATHWAY TYPES
+// ============================================
+
+export const PathwaySurface = z.enum(['concrete', 'pebbles', 'brick', 'stone']);
+export type PathwaySurface = z.infer<typeof PathwaySurface>;
+
+export const Pathway = z.object({
+  id: z.string(),
+  width: z.number(), // Width in feet (user-defined)
+  surfaceType: PathwaySurface,
+  vertices: z.array(Point), // Freehand curved path vertices
+  rotation: z.number().default(0),
+  layer: z.literal('pathway'),
+});
+export type Pathway = z.infer<typeof Pathway>;
+
+// ============================================
 // WIZARD & PROJECT TYPES
 // ============================================
 
@@ -71,6 +115,8 @@ export const WizardStep = z.enum([
   'house-shape',
   'add-doors',
   'walls',
+  'add-driveways',
+  'add-pathways',
   'export-save',
 ]);
 export type WizardStep = z.infer<typeof WizardStep>;
@@ -81,6 +127,8 @@ export const FloorplanProject = z.object({
   currentStep: WizardStep,
   shapes: z.array(FloorplanShape),
   doors: z.array(Door).default([]),
+  driveways: z.array(Driveway).default([]),
+  pathways: z.array(Pathway).default([]),
   viewTransform: ViewTransform,
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -177,6 +225,7 @@ export const ExportOptions = z.object({
   dpi: ExportDPI,
   includeGrid: z.boolean().default(false),
   includeMeasurements: z.boolean().default(true),
+  includeSkins: z.boolean().default(true), // Include visual skins (textures)
 });
 export type ExportOptions = z.infer<typeof ExportOptions>;
 
@@ -215,9 +264,11 @@ export const PRESET_PLOTS = {
 
 // Step-based color mapping
 export const STEP_COLORS = {
-  'plot-size': '#1e3a8a',  // Dark blue for plot boundary
-  'house-shape': '#9a3412', // Brick red for house
-  'add-doors': '#4b5563',   // Gray for doors
-  'walls': '#9333ea',       // Purple for walls
-  'export-save': '#000000', // Black for export
+  'plot-size': '#1e3a8a',     // Dark blue for plot boundary
+  'house-shape': '#9a3412',   // Brick red for house
+  'add-doors': '#4b5563',     // Gray for doors
+  'walls': '#9333ea',         // Purple for walls
+  'add-driveways': '#78716c', // Stone gray for driveways
+  'add-pathways': '#92400e',  // Brown for pathways
+  'export-save': '#000000',   // Black for export
 } as const;

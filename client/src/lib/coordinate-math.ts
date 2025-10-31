@@ -14,9 +14,10 @@ import {
 export function pixelsPerFoot(dpi: number): number {
   // Calculate pixels per foot based on the A2 sheet scale
   // Scale: 191.5ft = 420mm on paper
+  // A2_WIDTH_FT (191.5ft) corresponds to A2_SHEET_HEIGHT_MM (420mm) in portrait orientation
   const paperHeightInches = A2_SHEET_HEIGHT_MM * MM_TO_INCHES;
   const paperHeightPixels = paperHeightInches * dpi;
-  return paperHeightPixels / A2_HEIGHT_FT;
+  return paperHeightPixels / A2_WIDTH_FT; // Use A2_WIDTH_FT (191.5) not A2_HEIGHT_FT
 }
 
 export function mmToPixels(mm: number, dpi: number): number {
@@ -81,6 +82,27 @@ export function worldToExport(
   return {
     x: (point.x - exportOrigin.x) * ppf,
     y: (point.y - exportOrigin.y) * ppf,
+  };
+}
+
+/**
+ * Convert world coordinates to canvas coordinates for export rendering
+ * Unlike worldToCanvas, this maps world (0,0) to canvas (0,0) without centering
+ * Used for PDF/PNG export where the canvas exactly matches the A2 sheet dimensions
+ */
+export function worldToCanvasExport(
+  point: Point,
+  dpi: number,
+  canvasWidth: number,
+  canvasHeight: number
+): Point {
+  const ppf = pixelsPerFoot(dpi);
+
+  // Direct mapping: world (0,0) -> canvas (0,0)
+  // No centering, no zoom, no pan
+  return {
+    x: point.x * ppf,
+    y: point.y * ppf,
   };
 }
 

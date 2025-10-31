@@ -8,12 +8,18 @@ import {
   type WizardStep,
   type Door,
   type DoorType,
+  type Driveway,
+  type DrivewayWidth,
+  type DrivewaySurface,
+  type Pathway,
+  type PathwaySurface,
   DEFAULT_EDITING_DPI,
   A2_WIDTH_FT,
   A2_HEIGHT_FT,
   GRID_SPACING_FT,
   SNAP_THRESHOLD_FT,
   STEP_COLORS,
+  DRIVEWAY_WIDTHS,
 } from "@shared/schema";
 import {
   worldToCanvas,
@@ -25,12 +31,16 @@ import {
 } from "@/lib/coordinate-math";
 import { drawRoof } from "@/lib/roof-renderer";
 import { drawWallSkin } from "@/lib/wall-renderer";
+import { drawDrivewayStructure, drawDrivewaySkin } from "@/lib/driveway-renderer";
+import { drawPathwayStructure, drawPathwaySkin } from "@/lib/pathway-renderer";
+import { drawShape } from "@/lib/shape-renderer";
 import { improvedTransformVertices } from "@/lib/improved-transform";
 import {
   findWallSegmentAtPoint,
   drawDoorSkin,
   drawDoorLine,
   drawDoorHandles,
+  drawDoorLabel,
   findDoorAtPoint,
   findDoorHandle,
 } from "@/lib/door-renderer";
@@ -39,38 +49,58 @@ import { useToast } from "@/hooks/use-toast";
 interface FloorplanCanvasProps {
   shapes: FloorplanShape[];
   doors: Door[];
+  driveways: Driveway[];
+  pathways: Pathway[];
   viewTransform: ViewTransform;
   selectedShapeId: string | null;
   selectedDoorId: string | null;
+  selectedDrivewayId: string | null;
+  selectedPathwayId: string | null;
   activeTool: ToolType;
   gridEnabled: boolean;
   snapEnabled: boolean;
   currentStep: WizardStep;
   doorPlacementMode: { active: boolean; doorType: DoorType; width: number };
+  drivewayDrawingMode: { active: boolean; widthType: DrivewayWidth; surfaceType: DrivewaySurface };
+  pathwayDrawingMode: { active: boolean; width: number; surfaceType: PathwaySurface };
   onShapesChange: (shapes: FloorplanShape[]) => void;
   onDoorsChange: (doors: Door[]) => void;
+  onDrivewaysChange: (driveways: Driveway[]) => void;
+  onPathwaysChange: (pathways: Pathway[]) => void;
   onViewTransformChange: (transform: ViewTransform) => void;
   onSelectShape: (id: string | null) => void;
   onSelectDoor: (id: string | null) => void;
+  onSelectDriveway: (id: string | null) => void;
+  onSelectPathway: (id: string | null) => void;
   onPlaceDoor: (door: Door) => void;
 }
 
 export function FloorplanCanvas({
   shapes,
   doors,
+  driveways,
+  pathways,
   viewTransform,
   selectedShapeId,
   selectedDoorId,
+  selectedDrivewayId,
+  selectedPathwayId,
   activeTool,
   gridEnabled,
   snapEnabled,
   currentStep,
   doorPlacementMode,
+  drivewayDrawingMode,
+  pathwayDrawingMode,
   onShapesChange,
   onDoorsChange,
+  onDrivewaysChange,
+  onPathwaysChange,
   onViewTransformChange,
   onSelectShape,
   onSelectDoor,
+  onSelectDriveway,
+  onSelectPathway,
   onPlaceDoor,
 }: FloorplanCanvasProps) {
   const { toast } = useToast();
@@ -160,21 +190,41 @@ export function FloorplanCanvas({
     shapes.forEach(shape => {
       // Draw roof skin first (underneath the shape outline)
       drawRoof(ctx, shape, viewTransform, canvasSize);
-      
-      // Draw wall skin for wall shapes
-      drawWallSkin(ctx, shape, viewTransform, canvasSize);
-      
-      // Then draw the shape outline (but we'll draw door lines over walls later)
+
+      // Draw the shape outline first
       const isHovered = shape.id === hoveredShapeId && activeTool === 'select' && !selectedShapeId;
       drawShape(ctx, shape, viewTransform, shape.id === selectedShapeId, canvasSize, isHovered);
-      
-      // Finally draw measurements on top
-      if (shape.labelVisibility) {
+
+      // Draw wall skin AFTER shape outline (so it covers the purple line)
+      drawWallSkin(ctx, shape, viewTransform, canvasSize);
+
+      // Finally draw measurements on top - only when selected or being dragged
+      const isBeingDragged = dragState?.shapeId === shape.id;
+      const isSelected = shape.id === selectedShapeId;
+      if (shape.labelVisibility && (isSelected || isBeingDragged)) {
         drawMeasurements(ctx, shape, viewTransform, canvasSize);
       }
     });
 
-    // Draw door lines (white lines that interrupt walls)
+    // Draw driveways (after walls, before pathways)
+    driveways.forEach(driveway => {
+      // Draw driveway skin first
+      drawDrivewaySkin(ctx, driveway, viewTransform, canvasSize);
+
+      // Draw driveway structure (0.25mm grey lines)
+      drawDrivewayStructure(ctx, driveway, viewTransform, canvasSize);
+    });
+
+    // Draw pathways (after driveways, before doors)
+    pathways.forEach(pathway => {
+      // Draw pathway skin first
+      drawPathwaySkin(ctx, pathway, viewTransform, canvasSize);
+
+      // Draw pathway structure (0.25mm grey lines)
+      drawPathwayStructure(ctx, pathway, viewTransform, canvasSize);
+    });
+
+    // Draw door lines (white lines that interrupt walls) - before door skins
     doors.forEach(door => {
       const wallShape = shapes.find(s => s.id === door.wallShapeId);
       if (wallShape) {
@@ -182,11 +232,15 @@ export function FloorplanCanvas({
       }
     });
 
-    // Draw door skins (on top of lines)
+    // Draw door skins AFTER pathways/driveways so they appear on top
     doors.forEach(door => {
       drawDoorSkin(ctx, door, viewTransform, canvasSize);
       if (door.id === selectedDoorId) {
         drawDoorHandles(ctx, door, viewTransform, canvasSize);
+      }
+      // Only draw door labels when selected or being dragged
+      if (door.id === selectedDoorId || doorDragState?.doorId === door.id) {
+        drawDoorLabel(ctx, door, viewTransform, canvasSize);
       }
       const isHovered = door.id === hoveredDoorId && activeTool === 'select' && !selectedDoorId;
       if (isHovered) {
@@ -223,6 +277,14 @@ export function FloorplanCanvas({
       }
     }
 
+    // Draw handles for selected driveway
+    if (selectedDrivewayId) {
+      const driveway = driveways.find(d => d.id === selectedDrivewayId);
+      if (driveway) {
+        drawDrivewayHandles(ctx, driveway, viewTransform, hoveredHandle, canvasSize);
+      }
+    }
+
     // Draw live measurement during dragging
     if (liveMeasurement) {
       const canvasPos = worldToCanvas(liveMeasurement.position, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
@@ -241,7 +303,7 @@ export function FloorplanCanvas({
       ctx.fillStyle = '#ffffff';
       ctx.fillText(liveMeasurement.label, canvasPos.x, canvasPos.y);
     }
-  }, [shapes, doors, viewTransform, selectedShapeId, selectedDoorId, gridEnabled, isDrawing, currentPoints, activeTool, snapPoint, hoveredHandle, canvasSize, liveMeasurement, previewPoint, hoveredShapeId, hoveredDoorId]);
+  }, [shapes, doors, driveways, pathways, viewTransform, selectedShapeId, selectedDoorId, selectedDrivewayId, selectedPathwayId, dragState, doorDragState, gridEnabled, isDrawing, currentPoints, activeTool, snapPoint, hoveredHandle, canvasSize, liveMeasurement, previewPoint, hoveredShapeId, hoveredDoorId]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -293,14 +355,24 @@ export function FloorplanCanvas({
           description: "Door removed successfully",
         });
       } else {
-        const clickedShape = findShapeAtPoint(shapes, worldPoint);
-        if (clickedShape) {
-          onShapesChange(shapes.filter(s => s.id !== clickedShape.id));
-          onSelectShape(null);
+        const clickedDriveway = findDrivewayAtPoint(driveways, worldPoint);
+        if (clickedDriveway) {
+          onDrivewaysChange(driveways.filter(d => d.id !== clickedDriveway.id));
+          onSelectDriveway(null);
           toast({
-            title: "Shape Deleted",
-            description: "Shape removed successfully",
+            title: "Driveway Deleted",
+            description: "Driveway removed successfully",
           });
+        } else {
+          const clickedShape = findShapeAtPoint(shapes, worldPoint);
+          if (clickedShape) {
+            onShapesChange(shapes.filter(s => s.id !== clickedShape.id));
+            onSelectShape(null);
+            toast({
+              title: "Shape Deleted",
+              description: "Shape removed successfully",
+            });
+          }
         }
       }
       return;
@@ -336,6 +408,26 @@ export function FloorplanCanvas({
         return;
       }
 
+      // Check if clicking on a handle of the selected driveway
+      if (selectedDrivewayId) {
+        const driveway = driveways.find(d => d.id === selectedDrivewayId);
+        if (driveway) {
+          const handle = findDrivewayHandle(driveway, canvasPoint, viewTransform, canvasSize);
+          if (handle) {
+            // Start driveway handle drag
+            setDragState({
+              shapeId: driveway.id,
+              handle,
+              startPoint: worldPoint,
+              originalVertices: [...driveway.vertices],
+              shiftKey: e.shiftKey,
+              altKey: e.altKey,
+            });
+            return;
+          }
+        }
+      }
+
       // Check if clicking on a handle of the selected shape
       if (selectedShapeId) {
         const shape = shapes.find(s => s.id === selectedShapeId);
@@ -355,15 +447,26 @@ export function FloorplanCanvas({
           }
         }
       }
-      
+
+      // Check if clicking on a driveway
+      const clickedDriveway = findDrivewayAtPoint(driveways, worldPoint);
+      if (clickedDriveway) {
+        onSelectDriveway(clickedDriveway.id);
+        onSelectShape(null);
+        onSelectDoor(null);
+        return;
+      }
+
       // Check if clicking on a shape
       const clickedShape = findShapeAtPoint(shapes, worldPoint);
       if (clickedShape) {
         onSelectShape(clickedShape.id);
         onSelectDoor(null);
+        onSelectDriveway(null);
       } else {
         onSelectShape(null);
         onSelectDoor(null);
+        onSelectDriveway(null);
       }
     } else {
       // Drawing mode (rectangle, polygon, line, freehand)
@@ -378,7 +481,7 @@ export function FloorplanCanvas({
         setCurrentPoints([point]);
       }
     }
-  }, [activeTool, viewTransform, shapes, doors, snapEnabled, onSelectShape, onSelectDoor, selectedShapeId, selectedDoorId, canvasSize, spacePressed, isDrawing, doorPlacementMode, onPlaceDoor, onDoorsChange, onShapesChange, toast]);
+  }, [activeTool, viewTransform, shapes, doors, driveways, snapEnabled, onSelectShape, onSelectDoor, onSelectDriveway, selectedShapeId, selectedDoorId, selectedDrivewayId, canvasSize, spacePressed, isDrawing, doorPlacementMode, onPlaceDoor, onDoorsChange, onShapesChange, toast]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -430,18 +533,37 @@ export function FloorplanCanvas({
           const v1 = wallShape.vertices[door.wallSegmentIndex];
           const v2 = wallShape.vertices[(door.wallSegmentIndex + 1) % wallShape.vertices.length];
           const wallLength = Math.sqrt(Math.pow(v2.x - v1.x, 2) + Math.pow(v2.y - v1.y, 2));
-          
+
+          // Calculate distance along the wall direction for more intuitive resizing
+          const wallDx = v2.x - v1.x;
+          const wallDy = v2.y - v1.y;
+          const wallLen = Math.sqrt(wallDx * wallDx + wallDy * wallDy);
+          const wallUnitX = wallDx / wallLen;
+          const wallUnitY = wallDy / wallLen;
+
+          // Project mouse movement onto wall direction
           const dx = worldPoint.x - doorDragState.startPoint.x;
           const dy = worldPoint.y - doorDragState.startPoint.y;
-          const dist = Math.sqrt(dx * dx + dy * dy);
-          const newWidth = doorDragState.handle === 'end' 
-            ? Math.max(2, Math.min(wallLength, door.width + dist)) 
-            : Math.max(2, Math.min(wallLength, door.width - dist));
-          
+          const projectedDist = dx * wallUnitX + dy * wallUnitY;
+
+          // Apply sensitivity factor (0.5 = half as sensitive, more user-friendly)
+          const sensitivityFactor = 0.5;
+          const adjustedDist = projectedDist * sensitivityFactor;
+
+          const newWidth = doorDragState.handle === 'end'
+            ? Math.max(2, Math.min(wallLength, door.width + adjustedDist))
+            : Math.max(2, Math.min(wallLength, door.width - adjustedDist));
+
           const updatedDoors = doors.map(d =>
             d.id === door.id ? { ...d, width: newWidth } : d
           );
           onDoorsChange(updatedDoors);
+
+          // Update start point for next frame (makes resizing smoother)
+          setDoorDragState({
+            ...doorDragState,
+            startPoint: worldPoint,
+          });
         }
       }
       return;
@@ -449,6 +571,42 @@ export function FloorplanCanvas({
 
     // Handle dragging transform handles
     if (dragState) {
+      // Check if it's a driveway being transformed
+      const driveway = driveways.find(d => d.id === dragState.shapeId);
+      if (driveway) {
+        const result = transformVertices(
+          dragState.originalVertices,
+          dragState.handle,
+          dragState.startPoint,
+          worldPoint,
+          e.shiftKey,
+          e.altKey,
+          { ...driveway, type: 'rectangle' } as any // Cast to shape-like for transform
+        );
+
+        // Update driveway with new vertices and rotation
+        let updatedDriveway = { ...driveway, vertices: result.vertices };
+        if (result.rotationDelta !== undefined) {
+          updatedDriveway.rotation = (driveway.rotation || 0) + result.rotationDelta;
+        }
+
+        const updatedDriveways = driveways.map(d =>
+          d.id === dragState.shapeId ? updatedDriveway : d
+        );
+        onDrivewaysChange(updatedDriveways);
+
+        // Calculate and show live measurement
+        const measurement = calculateShapeMeasurement(result.vertices);
+        if (measurement) {
+          setLiveMeasurement({
+            label: measurement.label,
+            position: measurement.position,
+          });
+        }
+        return;
+      }
+
+      // Otherwise it's a shape being transformed
       const shape = shapes.find(s => s.id === dragState.shapeId);
       if (shape) {
         const result = transformVertices(
@@ -460,18 +618,18 @@ export function FloorplanCanvas({
           e.altKey,
           shape
         );
-        
+
         // Update shape with new vertices and rotation
         let updatedShape = { ...shape, vertices: result.vertices };
         if (result.rotationDelta !== undefined) {
           updatedShape.rotation = (shape.rotation || 0) + result.rotationDelta;
         }
-        
+
         const updatedShapes = shapes.map(s =>
           s.id === dragState.shapeId ? updatedShape : s
         );
         onShapesChange(updatedShapes);
-        
+
         // Calculate and show live measurement
         const measurement = calculateShapeMeasurement(result.vertices);
         if (measurement) {
@@ -484,7 +642,20 @@ export function FloorplanCanvas({
       return;
     }
 
-    // Update hovered handle
+    // Update hovered handle for driveway
+    if (selectedDrivewayId && activeTool === 'select') {
+      const driveway = driveways.find(d => d.id === selectedDrivewayId);
+      if (driveway) {
+        const handle = findDrivewayHandle(driveway, canvasPoint, viewTransform, canvasSize);
+        if (handle) {
+          setHoveredHandle({ shapeId: driveway.id, handle });
+        } else {
+          setHoveredHandle(null);
+        }
+      }
+    }
+
+    // Update hovered handle for shape
     if (selectedShapeId && activeTool === 'select') {
       const shape = shapes.find(s => s.id === selectedShapeId);
       if (shape) {
@@ -501,7 +672,7 @@ export function FloorplanCanvas({
     if (activeTool === 'select' && !dragState && !doorDragState && !isPanning) {
       const hoveredDoor = findDoorAtPoint(doors, worldPoint);
       setHoveredDoorId(hoveredDoor?.id || null);
-      
+
       if (!hoveredDoor) {
         const hoveredShape = findShapeAtPoint(shapes, worldPoint);
         setHoveredShapeId(hoveredShape?.id || null);
@@ -511,8 +682,10 @@ export function FloorplanCanvas({
     }
 
     if (isDrawing) {
-      const point = snapEnabled ? snapToGrid(worldPoint, GRID_SPACING_FT) : worldPoint;
-      
+      // Disable snapping for pathway freehand drawing to allow smooth curves
+      const shouldSnap = snapEnabled && !(pathwayDrawingMode.active && activeTool === 'freehand');
+      const point = shouldSnap ? snapToGrid(worldPoint, GRID_SPACING_FT) : worldPoint;
+
       if (activeTool === 'freehand') {
         setCurrentPoints(prev => [...prev, point]);
       } else if (activeTool === 'polygon') {
@@ -522,14 +695,14 @@ export function FloorplanCanvas({
         setCurrentPoints(prev => [prev[0], point]);
       }
 
-      // Check for snap targets
-      if (snapEnabled) {
+      // Check for snap targets (but not for pathway drawing)
+      if (shouldSnap) {
         const allVertices = shapes.flatMap(s => s.vertices);
         const snap = findSnapTarget(point, allVertices, SNAP_THRESHOLD_FT);
         setSnapPoint(snap);
       }
     }
-  }, [isDrawing, activeTool, viewTransform, snapEnabled, shapes, doors, dragState, doorDragState, selectedShapeId, onShapesChange, onDoorsChange, canvasSize, isPanning, panStart, onViewTransformChange]);
+  }, [isDrawing, activeTool, viewTransform, snapEnabled, shapes, doors, driveways, dragState, doorDragState, selectedShapeId, selectedDrivewayId, onShapesChange, onDoorsChange, onDrivewaysChange, canvasSize, isPanning, panStart, onViewTransformChange, pathwayDrawingMode]);
 
   const handleMouseUp = useCallback(() => {
     // Clear pan state
@@ -558,36 +731,84 @@ export function FloorplanCanvas({
     }
 
     if (isDrawing && currentPoints.length >= 2) {
-      // Determine stroke color based on current wizard step
-      const strokeColor = STEP_COLORS[currentStep];
-      
-      // Determine layer based on step
-      const layer = currentStep === 'plot-size' ? 'plot' : currentStep === 'house-shape' ? 'house' : currentStep === 'walls' ? 'wall' : 'default';
-      const name = currentStep === 'plot-size' ? 'Plot Boundary' : currentStep === 'house-shape' ? 'House' : currentStep === 'walls' ? 'Wall' : undefined;
-      
-      // Create new shape based on tool
-      const newShape: FloorplanShape = {
-        id: crypto.randomUUID(),
-        type: activeTool === 'rectangle' ? 'rectangle' : activeTool === 'freehand' ? 'freehand' : activeTool === 'polygon' ? 'polygon' : 'line',
-        vertices: activeTool === 'rectangle' ? createRectangleVertices(currentPoints) : currentPoints,
-        strokeMm: 0.25,
-        strokeColor,
-        layer,
-        labelVisibility: true,
-        lockAspect: false,
-        name,
-        rotation: 0,
-      };
+      // Check if we're in pathway drawing mode
+      if (pathwayDrawingMode.active && activeTool === 'freehand') {
+        // Create pathway with freehand curved path
+        const newPathway: Pathway = {
+          id: crypto.randomUUID(),
+          width: pathwayDrawingMode.width,
+          surfaceType: pathwayDrawingMode.surfaceType,
+          vertices: currentPoints,
+          rotation: 0,
+          layer: 'pathway',
+        };
 
-      onShapesChange([...shapes, newShape]);
-      onSelectShape(newShape.id);
+        onPathwaysChange([...pathways, newPathway]);
+        onSelectPathway(newPathway.id);
+
+        toast({
+          title: "Pathway Added",
+          description: `${pathwayDrawingMode.width}ft wide pathway with ${pathwayDrawingMode.surfaceType} surface`,
+        });
+      }
+      // Check if we're in driveway drawing mode
+      else if (drivewayDrawingMode.active && activeTool === 'rectangle') {
+        // Create driveway with constrained width
+        const rectVertices = createRectangleVertices(currentPoints);
+        const drivewayWidth = DRIVEWAY_WIDTHS[drivewayDrawingMode.widthType];
+
+        // Constrain the rectangle to have the specified width
+        const constrainedVertices = constrainRectangleWidth(rectVertices, drivewayWidth);
+
+        const newDriveway: Driveway = {
+          id: crypto.randomUUID(),
+          widthType: drivewayDrawingMode.widthType,
+          surfaceType: drivewayDrawingMode.surfaceType,
+          vertices: constrainedVertices,
+          rotation: 0,
+          layer: 'driveway',
+        };
+
+        onDrivewaysChange([...driveways, newDriveway]);
+        onSelectDriveway(newDriveway.id);
+
+        toast({
+          title: "Driveway Added",
+          description: `${drivewayDrawingMode.widthType.charAt(0).toUpperCase() + drivewayDrawingMode.widthType.slice(1)} car driveway with ${drivewayDrawingMode.surfaceType} surface`,
+        });
+      } else {
+        // Regular shape creation
+        // Determine stroke color based on current wizard step
+        const strokeColor = STEP_COLORS[currentStep];
+
+        // Determine layer based on step
+        const layer = currentStep === 'plot-size' ? 'plot' : currentStep === 'house-shape' ? 'house' : currentStep === 'walls' ? 'wall' : 'default';
+        const name = currentStep === 'plot-size' ? 'Plot Boundary' : currentStep === 'house-shape' ? 'House' : currentStep === 'walls' ? 'Wall' : undefined;
+
+        // Create new shape based on tool
+        const newShape: FloorplanShape = {
+          id: crypto.randomUUID(),
+          type: activeTool === 'rectangle' ? 'rectangle' : activeTool === 'freehand' ? 'freehand' : activeTool === 'polygon' ? 'polygon' : 'line',
+          vertices: activeTool === 'rectangle' ? createRectangleVertices(currentPoints) : currentPoints,
+          strokeMm: 0.25,
+          strokeColor,
+          layer,
+          labelVisibility: true,
+          lockAspect: false,
+          name,
+          rotation: 0,
+        };
+
+        onShapesChange([...shapes, newShape]);
+        onSelectShape(newShape.id);
+      }
     }
     
     setIsDrawing(false);
     setCurrentPoints([]);
     setSnapPoint(null);
     setPreviewPoint(null);
-  }, [isDrawing, currentPoints, activeTool, shapes, onShapesChange, onSelectShape, dragState, doorDragState, isPanning, currentStep]);
+  }, [isDrawing, currentPoints, activeTool, shapes, driveways, pathways, onShapesChange, onSelectShape, onDrivewaysChange, onSelectDriveway, onPathwaysChange, onSelectPathway, dragState, doorDragState, isPanning, currentStep, drivewayDrawingMode, pathwayDrawingMode, toast]);
 
   const handleDoubleClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
@@ -853,65 +1074,6 @@ function drawGrassSkin(
   ctx.restore();
 }
 
-function drawShape(
-  ctx: CanvasRenderingContext2D,
-  shape: FloorplanShape,
-  viewTransform: ViewTransform,
-  isSelected: boolean,
-  canvasSize: { width: number; height: number },
-  isHovered: boolean = false
-) {
-  if (shape.vertices.length < 2) return;
-
-  const canvasVertices = shape.vertices.map(v => worldToCanvas(v, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height));
-  
-  // Calculate center in canvas coordinates
-  const xs = canvasVertices.map(v => v.x);
-  const ys = canvasVertices.map(v => v.y);
-  const centerX = (Math.min(...xs) + Math.max(...xs)) / 2;
-  const centerY = (Math.min(...ys) + Math.max(...ys)) / 2;
-
-  ctx.save();
-  
-  // Apply rotation if present
-  if (shape.rotation) {
-    ctx.translate(centerX, centerY);
-    ctx.rotate(shape.rotation * Math.PI / 180);
-    ctx.translate(-centerX, -centerY);
-  }
-
-  ctx.strokeStyle = shape.strokeColor;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(canvasVertices[0].x, canvasVertices[0].y);
-  
-  for (let i = 1; i < canvasVertices.length; i++) {
-    ctx.lineTo(canvasVertices[i].x, canvasVertices[i].y);
-  }
-
-  if (shape.type === 'rectangle' || shape.type === 'polygon') {
-    ctx.closePath();
-  }
-
-  ctx.stroke();
-
-  if (isSelected) {
-    const primaryColor = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
-    ctx.strokeStyle = `hsl(${primaryColor})`;
-    ctx.lineWidth = 3;
-    ctx.setLineDash([5, 5]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  } else if (isHovered) {
-    const primaryColor = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
-    ctx.strokeStyle = `hsl(${primaryColor} / 0.4)`;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-  }
-  
-  ctx.restore();
-}
-
 function drawTemporaryShape(
   ctx: CanvasRenderingContext2D,
   points: Point[],
@@ -1050,6 +1212,96 @@ function drawHandles(
   ctx.restore();
 }
 
+function drawDrivewayHandles(
+  ctx: CanvasRenderingContext2D,
+  driveway: Driveway,
+  viewTransform: ViewTransform,
+  hoveredHandle: { shapeId: string; handle: HandleType } | null,
+  canvasSize: { width: number; height: number }
+) {
+  const canvasVertices = driveway.vertices.map(v => worldToCanvas(v, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height));
+
+  if (canvasVertices.length !== 4) return;
+
+  const xs = canvasVertices.map(v => v.x);
+  const ys = canvasVertices.map(v => v.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+
+  ctx.save();
+
+  // Apply rotation if present
+  if (driveway.rotation) {
+    ctx.translate(centerX, centerY);
+    ctx.rotate(driveway.rotation * Math.PI / 180);
+    ctx.translate(-centerX, -centerY);
+  }
+
+  const rotateHandleDistance = 30;
+  const handles: { pos: Point; type: HandleType }[] = [
+    { pos: { x: minX, y: minY }, type: 'nw' },
+    { pos: { x: (minX + maxX) / 2, y: minY }, type: 'n' },
+    { pos: { x: maxX, y: minY }, type: 'ne' },
+    { pos: { x: maxX, y: (minY + maxY) / 2 }, type: 'e' },
+    { pos: { x: maxX, y: maxY }, type: 'se' },
+    { pos: { x: (minX + maxX) / 2, y: maxY }, type: 's' },
+    { pos: { x: minX, y: maxY }, type: 'sw' },
+    { pos: { x: minX, y: (minY + maxY) / 2 }, type: 'w' },
+    { pos: { x: (minX + maxX) / 2, y: (minY + maxY) / 2 }, type: 'center' },
+    { pos: { x: (minX + maxX) / 2, y: minY - rotateHandleDistance }, type: 'rotate' },
+  ];
+
+  const handleColor = getComputedStyle(document.documentElement).getPropertyValue('--handle').trim();
+  const handleHoverColor = getComputedStyle(document.documentElement).getPropertyValue('--handle-hover').trim();
+
+  handles.forEach(handle => {
+    const isHovered = hoveredHandle?.handle === handle.type && hoveredHandle?.shapeId === driveway.id;
+    const size = isHovered ? 4 : 3;
+
+    ctx.fillStyle = isHovered ? `hsl(${handleHoverColor})` : `hsl(${handleColor})`;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+
+    if (handle.type === 'center') {
+      ctx.beginPath();
+      ctx.arc(handle.pos.x, handle.pos.y, size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (handle.type === 'rotate') {
+      ctx.beginPath();
+      ctx.arc(handle.pos.x, handle.pos.y, 6, 0, Math.PI * 2);
+      ctx.fillStyle = isHovered ? `hsl(${handleHoverColor})` : '#3b82f6';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo((minX + maxX) / 2, minY);
+      ctx.lineTo(handle.pos.x, handle.pos.y);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (['n', 'e', 's', 'w'].includes(handle.type)) {
+      ctx.beginPath();
+      ctx.arc(handle.pos.x, handle.pos.y, size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillRect(handle.pos.x - size, handle.pos.y - size, size * 2, size * 2);
+      ctx.strokeRect(handle.pos.x - size, handle.pos.y - size, size * 2, size * 2);
+    }
+  });
+
+  ctx.restore();
+}
+
 function findShapeAtPoint(shapes: FloorplanShape[], point: Point): FloorplanShape | null {
   for (let i = shapes.length - 1; i >= 0; i--) {
     const shape = shapes[i];
@@ -1126,9 +1378,93 @@ function distanceToSegment(point: Point, v: Point, w: Point): number {
   return Math.sqrt((point.x - projX) ** 2 + (point.y - projY) ** 2);
 }
 
+function findDrivewayAtPoint(driveways: Driveway[], point: Point): Driveway | null {
+  for (let i = driveways.length - 1; i >= 0; i--) {
+    const driveway = driveways[i];
+    if (isPointInDriveway(point, driveway)) {
+      return driveway;
+    }
+  }
+  return null;
+}
+
+function isPointInDriveway(point: Point, driveway: Driveway): boolean {
+  // Driveways are always rectangles with 4 vertices
+  if (driveway.vertices.length !== 4) return false;
+
+  // Check bounding box with tolerance
+  const tolerance = 0.5; // feet
+  const bounds = {
+    min: {
+      x: Math.min(...driveway.vertices.map(v => v.x)) - tolerance,
+      y: Math.min(...driveway.vertices.map(v => v.y)) - tolerance,
+    },
+    max: {
+      x: Math.max(...driveway.vertices.map(v => v.x)) + tolerance,
+      y: Math.max(...driveway.vertices.map(v => v.y)) + tolerance,
+    },
+  };
+
+  if (point.x < bounds.min.x || point.x > bounds.max.x ||
+      point.y < bounds.min.y || point.y > bounds.max.y) {
+    return false;
+  }
+
+  // Use ray casting for accurate point-in-polygon test
+  return pointInPolygon(point, driveway.vertices);
+}
+
+function findDrivewayHandle(
+  driveway: Driveway,
+  canvasPoint: Point,
+  viewTransform: ViewTransform,
+  canvasSize: { width: number; height: number }
+): HandleType | null {
+  const canvasVertices = driveway.vertices.map(v =>
+    worldToCanvas(v, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height)
+  );
+
+  if (canvasVertices.length !== 4) return null;
+
+  const xs = canvasVertices.map(v => v.x);
+  const ys = canvasVertices.map(v => v.y);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+
+  const rotateHandleDistance = 30;
+  const handles: { pos: Point; type: HandleType }[] = [
+    { pos: { x: minX, y: minY }, type: 'nw' },
+    { pos: { x: centerX, y: minY }, type: 'n' },
+    { pos: { x: maxX, y: minY }, type: 'ne' },
+    { pos: { x: maxX, y: centerY }, type: 'e' },
+    { pos: { x: maxX, y: maxY }, type: 'se' },
+    { pos: { x: centerX, y: maxY }, type: 's' },
+    { pos: { x: minX, y: maxY }, type: 'sw' },
+    { pos: { x: minX, y: centerY }, type: 'w' },
+    { pos: { x: centerX, y: centerY }, type: 'center' },
+    { pos: { x: centerX, y: minY - rotateHandleDistance }, type: 'rotate' },
+  ];
+
+  const threshold = 10; // pixels
+
+  for (const handle of handles) {
+    const dx = canvasPoint.x - handle.pos.x;
+    const dy = canvasPoint.y - handle.pos.y;
+    if (Math.sqrt(dx * dx + dy * dy) < threshold) {
+      return handle.type;
+    }
+  }
+
+  return null;
+}
+
 function createRectangleVertices(points: Point[]): Point[] {
   if (points.length !== 2) return points;
-  
+
   const [start, end] = points;
   return [
     { x: start.x, y: start.y },
@@ -1136,6 +1472,45 @@ function createRectangleVertices(points: Point[]): Point[] {
     { x: end.x, y: end.y },
     { x: start.x, y: end.y },
   ];
+}
+
+/**
+ * Constrain a rectangle to have a specific width (for driveways)
+ * Keeps the length as drawn by user, but fixes the width
+ */
+function constrainRectangleWidth(vertices: Point[], targetWidth: number): Point[] {
+  if (vertices.length !== 4) return vertices;
+
+  // Calculate the current dimensions
+  const width = Math.abs(vertices[1].x - vertices[0].x);
+  const height = Math.abs(vertices[3].y - vertices[0].y);
+
+  // Determine if the rectangle is more horizontal or vertical
+  const isHorizontal = width > height;
+
+  if (isHorizontal) {
+    // Keep width (length), adjust height to targetWidth
+    const centerY = (vertices[0].y + vertices[3].y) / 2;
+    const halfWidth = targetWidth / 2;
+
+    return [
+      { x: vertices[0].x, y: centerY - halfWidth },
+      { x: vertices[1].x, y: centerY - halfWidth },
+      { x: vertices[2].x, y: centerY + halfWidth },
+      { x: vertices[3].x, y: centerY + halfWidth },
+    ];
+  } else {
+    // Keep height (length), adjust width to targetWidth
+    const centerX = (vertices[0].x + vertices[1].x) / 2;
+    const halfWidth = targetWidth / 2;
+
+    return [
+      { x: centerX - halfWidth, y: vertices[0].y },
+      { x: centerX + halfWidth, y: vertices[1].y },
+      { x: centerX + halfWidth, y: vertices[2].y },
+      { x: centerX - halfWidth, y: vertices[3].y },
+    ];
+  }
 }
 
 function drawMeasurements(

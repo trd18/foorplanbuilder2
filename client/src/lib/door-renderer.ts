@@ -1,5 +1,6 @@
-import { type Door, type FloorplanShape, type Point, DEFAULT_EDITING_DPI } from "@shared/schema";
+import { type Door, type FloorplanShape, type Point, DEFAULT_EDITING_DPI, A2_HEIGHT_FT, A2_SHEET_HEIGHT_MM, MM_TO_INCHES } from "@shared/schema";
 import { type ViewTransform } from "@shared/schema";
+import { worldToCanvas as wtc, pixelsPerFoot } from "@/lib/coordinate-math";
 
 function worldToCanvas(
   point: Point,
@@ -8,18 +9,7 @@ function worldToCanvas(
   canvasWidth: number,
   canvasHeight: number
 ): Point {
-  const { panX, panY, zoom } = viewTransform;
-  
-  const centerX = canvasWidth / 2;
-  const centerY = canvasHeight / 2;
-  
-  const scaledX = point.x * zoom;
-  const scaledY = point.y * zoom;
-  
-  return {
-    x: scaledX + centerX + panX,
-    y: scaledY + centerY + panY,
-  };
+  return wtc(point, viewTransform, dpi, canvasWidth, canvasHeight);
 }
 
 export function findWallSegmentAtPoint(
@@ -87,76 +77,67 @@ export function drawDoorSkin(
   ctx: CanvasRenderingContext2D,
   door: Door,
   viewTransform: ViewTransform,
-  canvasSize: { width: number; height: number }
+  canvasSize: { width: number; height: number },
+  dpi: number = DEFAULT_EDITING_DPI
 ) {
-  const pos = worldToCanvas(door.position, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
-  const widthPx = door.width * viewTransform.zoom;
-  
+  const pos = worldToCanvas(door.position, viewTransform, dpi, canvasSize.width, canvasSize.height);
+
+  // Use proper pixels per foot calculation consistent with A2 scale
+  const ppf = pixelsPerFoot(dpi);
+  const widthPx = door.width * ppf * viewTransform.zoom;
+
   ctx.save();
   ctx.translate(pos.x, pos.y);
-  // Rotate to align with wall (x-axis along wall, y-axis perpendicular outward)
+  // Rotate to align with wall (x-axis along wall, y-axis perpendicular)
   ctx.rotate((door.rotation * Math.PI) / 180);
-  
+
   // Draw quarter circle(s) representing outward-opening door(s)
-  const brownColor = 'rgba(139, 69, 19, 0.4)';
-  const brownStroke = 'rgba(101, 67, 33, 0.8)';
-  
+  // For house shapes (clockwise vertices), outside is on NEGATIVE Y side (right-hand rule)
+  // So we draw arcs on negative Y to be outside the house
+  const brownColor = 'rgb(139, 69, 19)'; // Fully opaque - no transparency
+  const brownStroke = 'rgb(101, 67, 33)'; // Fully opaque stroke
+
   if (door.type === 'single') {
     // Single door: one quarter circle with radius equal to door width
     const radius = widthPx;
-    
+
     ctx.fillStyle = brownColor;
     ctx.strokeStyle = brownStroke;
     ctx.lineWidth = 1.5;
-    
+
     ctx.beginPath();
-    // Quarter circle: hinge at left end (-widthPx/2, 0), arc extends outward (positive y)
-    ctx.arc(-widthPx / 2, 0, radius, 0, Math.PI / 2);
+    // Quarter circle: hinge at left end (-widthPx/2, 0), arc extends OUTSIDE (negative y)
+    // Arc from 0° to -90° (right to down in local coordinates = outside house)
+    ctx.arc(-widthPx / 2, 0, radius, 0, -Math.PI / 2, true);
     ctx.lineTo(-widthPx / 2, 0);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
-    
-    // Draw door line along the wall
-    ctx.strokeStyle = brownStroke;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-widthPx / 2, 0);
-    ctx.lineTo(widthPx / 2, 0);
     ctx.stroke();
   } else {
     // Double door: two quarter circles, each with radius = half door width
     const radius = widthPx / 2;
-    
+
     ctx.fillStyle = brownColor;
     ctx.strokeStyle = brownStroke;
     ctx.lineWidth = 1.5;
-    
-    // Left door quarter circle (hinge at left end)
+
+    // Left door quarter circle (hinge at left end, opens outside)
     ctx.beginPath();
-    ctx.arc(-widthPx / 2, 0, radius, 0, Math.PI / 2);
+    ctx.arc(-widthPx / 2, 0, radius, 0, -Math.PI / 2, true);
     ctx.lineTo(-widthPx / 2, 0);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    
-    // Right door quarter circle (hinge at right end)
+
+    // Right door quarter circle (hinge at right end, opens outside)
     ctx.beginPath();
-    ctx.arc(widthPx / 2, 0, radius, Math.PI / 2, Math.PI);
+    ctx.arc(widthPx / 2, 0, radius, -Math.PI / 2, -Math.PI, true);
     ctx.lineTo(widthPx / 2, 0);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-    
-    // Draw door line across the opening
-    ctx.strokeStyle = brownStroke;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-widthPx / 2, 0);
-    ctx.lineTo(widthPx / 2, 0);
-    ctx.stroke();
   }
-  
+
   ctx.restore();
 }
 
@@ -165,20 +146,21 @@ export function drawDoorLine(
   door: Door,
   shape: FloorplanShape,
   viewTransform: ViewTransform,
-  canvasSize: { width: number; height: number }
+  canvasSize: { width: number; height: number },
+  dpi: number = DEFAULT_EDITING_DPI
 ) {
   const v1 = shape.vertices[door.wallSegmentIndex];
   const v2 = shape.vertices[(door.wallSegmentIndex + 1) % shape.vertices.length];
-  
+
   const dx = v2.x - v1.x;
   const dy = v2.y - v1.y;
   const length = Math.sqrt(dx * dx + dy * dy);
-  
+
   if (length === 0) return;
-  
+
   const unitX = dx / length;
   const unitY = dy / length;
-  
+
   const halfWidth = door.width / 2;
   const start: Point = {
     x: door.position.x - unitX * halfWidth,
@@ -188,15 +170,20 @@ export function drawDoorLine(
     x: door.position.x + unitX * halfWidth,
     y: door.position.y + unitY * halfWidth,
   };
-  
-  const startCanvas = worldToCanvas(start, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
-  const endCanvas = worldToCanvas(end, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
-  
+
+  const startCanvas = worldToCanvas(start, viewTransform, dpi, canvasSize.width, canvasSize.height);
+  const endCanvas = worldToCanvas(end, viewTransform, dpi, canvasSize.width, canvasSize.height);
+
   ctx.save();
-  ctx.strokeStyle = '#ffffff';
-  // Make the line thick enough to cover the wall (0.5ft wall + margins)
-  const wallThickness = 0.5;
-  ctx.lineWidth = (wallThickness * viewTransform.zoom) + 6;
+  ctx.strokeStyle = '#ffffff'; // White door line
+
+  // Door line thickness: 0.3mm (between 0.25mm and 0.35mm)
+  // Convert mm to pixels at current DPI and zoom
+  const doorLineThicknessMm = 0.3;
+  const mmToInches = 1 / 25.4;
+  const doorLineThicknessPx = doorLineThicknessMm * mmToInches * dpi * viewTransform.zoom;
+
+  ctx.lineWidth = doorLineThicknessPx;
   ctx.lineCap = 'butt';
   ctx.beginPath();
   ctx.moveTo(startCanvas.x, startCanvas.y);
@@ -209,28 +196,83 @@ export function drawDoorHandles(
   ctx: CanvasRenderingContext2D,
   door: Door,
   viewTransform: ViewTransform,
-  canvasSize: { width: number; height: number }
+  canvasSize: { width: number; height: number },
+  dpi: number = DEFAULT_EDITING_DPI
 ) {
-  const pos = worldToCanvas(door.position, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
-  const widthPx = door.width * viewTransform.zoom;
-  
+  const pos = worldToCanvas(door.position, viewTransform, dpi, canvasSize.width, canvasSize.height);
+
+  // Use proper pixels per foot calculation
+  const ppf = pixelsPerFoot(dpi);
+  const widthPx = door.width * ppf * viewTransform.zoom;
+
   ctx.save();
   ctx.translate(pos.x, pos.y);
   ctx.rotate((door.rotation * Math.PI) / 180);
-  
+
   const handleSize = 8;
   const primaryColor = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
-  
+
   ctx.fillStyle = `hsl(${primaryColor})`;
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 2;
-  
+
   // Draw handles at the ends of the door on the wall line
   [-widthPx / 2, widthPx / 2].forEach((x) => {
     ctx.fillRect(x - handleSize / 2, -handleSize / 2, handleSize, handleSize);
     ctx.strokeRect(x - handleSize / 2, -handleSize / 2, handleSize, handleSize);
   });
-  
+
+  ctx.restore();
+}
+
+export function drawDoorLabel(
+  ctx: CanvasRenderingContext2D,
+  door: Door,
+  viewTransform: ViewTransform,
+  canvasSize: { width: number; height: number }
+) {
+  const pos = worldToCanvas(door.position, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
+
+  // Use proper pixels per foot calculation
+  const ppf = pixelsPerFoot(DEFAULT_EDITING_DPI);
+  const widthPx = door.width * ppf * viewTransform.zoom;
+
+  // Format door width label
+  const widthFt = Math.floor(door.width);
+  const widthInches = Math.round((door.width - widthFt) * 12);
+  const label = widthInches > 0 ? `${widthFt}'-${widthInches}"` : `${widthFt}'`;
+
+  // Calculate label position (outside the door, but keep text horizontal)
+  const rotationRad = (door.rotation * Math.PI) / 180;
+  const labelDistance = widthPx * 0.6; // Distance from door center
+  const labelOffsetX = -Math.sin(rotationRad) * labelDistance;
+  const labelOffsetY = -Math.cos(rotationRad) * labelDistance;
+
+  ctx.save();
+  ctx.translate(pos.x + labelOffsetX, pos.y + labelOffsetY);
+  // Don't rotate - keep text horizontal
+
+  // Draw label background (smaller font for doors)
+  ctx.font = `bold ${Math.max(8, 9 * Math.min(viewTransform.zoom, 1.5))}px sans-serif`;
+  const metrics = ctx.measureText(label);
+  const padding = 3;
+  const bgWidth = metrics.width + padding * 2;
+  const bgHeight = 12;
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.fillRect(-bgWidth / 2, -bgHeight / 2, bgWidth, bgHeight);
+
+  // Draw label border
+  ctx.strokeStyle = 'rgba(101, 67, 33, 0.8)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(-bgWidth / 2, -bgHeight / 2, bgWidth, bgHeight);
+
+  // Draw label text
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, 0);
+
   ctx.restore();
 }
 

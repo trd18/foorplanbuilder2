@@ -88,9 +88,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/export/prepare", async (req, res) => {
     try {
       const options = ExportOptions.parse(req.body.options);
-      const shapes = req.body.shapes;
-      
-      const exportData = prepareExportData(shapes, options);
+      const shapes = req.body.shapes || [];
+      const doors = req.body.doors || [];
+      const driveways = req.body.driveways || [];
+      const pathways = req.body.pathways || [];
+
+      const exportData = prepareExportData(shapes, doors, driveways, pathways, options);
       res.json(exportData);
     } catch (error) {
       if (error instanceof z.ZodError) {

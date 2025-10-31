@@ -4,6 +4,8 @@ import { PlotSizePanel } from "@/components/PlotSizePanel";
 import { HouseShapePanel } from "@/components/HouseShapePanel";
 import { AddDoorsPanel } from "@/components/AddDoorsPanel";
 import { WallsPanel } from "@/components/WallsPanel";
+import { AddDrivewaysPanel } from "@/components/AddDrivewaysPanel";
+import { AddPathwaysPanel } from "@/components/AddPathwaysPanel";
 import { FloorplanCanvas } from "@/components/FloorplanCanvas";
 import { PropertiesPanel } from "@/components/PropertiesPanel";
 import { Toolbar } from "@/components/Toolbar";
@@ -11,6 +13,7 @@ import { ExportDialog } from "@/components/ExportDialog";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { useCreateProject, useUpdateProject, usePrepareExport } from "@/hooks/useFloorplanProject";
+import { exportFloorplan } from "@/lib/export-canvas";
 import {
   type WizardStep,
   type FloorplanShape,
@@ -19,6 +22,11 @@ import {
   type ExportOptions,
   type Door,
   type DoorType,
+  type Driveway,
+  type DrivewayWidth,
+  type DrivewaySurface,
+  type Pathway,
+  type PathwaySurface,
   A2_WIDTH_FT,
   A2_HEIGHT_FT,
 } from "@shared/schema";
@@ -41,9 +49,13 @@ export default function Floorplan() {
   const [completedSteps, setCompletedSteps] = useState<WizardStep[]>([]);
   const [shapes, setShapes] = useState<FloorplanShape[]>([]);
   const [doors, setDoors] = useState<Door[]>([]);
+  const [driveways, setDriveways] = useState<Driveway[]>([]);
+  const [pathways, setPathways] = useState<Pathway[]>([]);
   const [viewTransform, setViewTransform] = useState<ViewTransform>(initialViewTransform);
   const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
   const [selectedDoorId, setSelectedDoorId] = useState<string | null>(null);
+  const [selectedDrivewayId, setSelectedDrivewayId] = useState<string | null>(null);
+  const [selectedPathwayId, setSelectedPathwayId] = useState<string | null>(null);
   const [activeTool, setActiveTool] = useState<ToolType>('select');
   const [gridEnabled, setGridEnabled] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -51,9 +63,12 @@ export default function Floorplan() {
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [doorPlacementMode, setDoorPlacementMode] = useState<{ active: boolean; doorType: DoorType; width: number }>({ active: false, doorType: 'single', width: 3 });
+  const [drivewayDrawingMode, setDrivewayDrawingMode] = useState<{ active: boolean; widthType: DrivewayWidth; surfaceType: DrivewaySurface }>({ active: false, widthType: 'single', surfaceType: 'concrete' });
+  const [pathwayDrawingMode, setPathwayDrawingMode] = useState<{ active: boolean; width: number; surfaceType: PathwaySurface }>({ active: false, width: 3, surfaceType: 'concrete' });
 
   const selectedShape = shapes.find(s => s.id === selectedShapeId) || null;
   const selectedDoor = doors.find(d => d.id === selectedDoorId) || null;
+  const selectedDriveway = driveways.find(d => d.id === selectedDrivewayId) || null;
 
   // Initialize project on mount
   useEffect(() => {
@@ -65,6 +80,7 @@ export default function Floorplan() {
             currentStep: 'plot-size',
             shapes: [],
             doors: [],
+            driveways: [],
             viewTransform: initialViewTransform,
           });
           setProjectId(result.id);
@@ -77,7 +93,7 @@ export default function Floorplan() {
     initProject();
   }, []);
 
-  // Auto-save when shapes, doors, or view transform changes
+  // Auto-save when shapes, doors, driveways, or view transform changes
   useEffect(() => {
     if (projectId) {
       const timeoutId = setTimeout(() => {
@@ -87,6 +103,7 @@ export default function Floorplan() {
             currentStep,
             shapes,
             doors,
+            driveways,
             viewTransform,
           },
         });
@@ -94,13 +111,13 @@ export default function Floorplan() {
 
       return () => clearTimeout(timeoutId);
     }
-  }, [shapes, doors, viewTransform, currentStep, projectId]);
+  }, [shapes, doors, driveways, viewTransform, currentStep, projectId]);
 
   // Wizard Navigation
   const handleNext = useCallback(() => {
-    const stepOrder: WizardStep[] = ['plot-size', 'house-shape', 'add-doors', 'walls', 'export-save'];
+    const stepOrder: WizardStep[] = ['plot-size', 'house-shape', 'add-doors', 'walls', 'add-driveways', 'add-pathways', 'export-save'];
     const currentIndex = stepOrder.indexOf(currentStep);
-    
+
     // Validate current step
     if (currentStep === 'plot-size' && shapes.length === 0) {
       toast({
@@ -110,7 +127,7 @@ export default function Floorplan() {
       });
       return;
     }
-    
+
     if (currentIndex < stepOrder.length - 1) {
       if (!completedSteps.includes(currentStep)) {
         setCompletedSteps([...completedSteps, currentStep]);
@@ -120,9 +137,9 @@ export default function Floorplan() {
   }, [currentStep, completedSteps, shapes.length, toast]);
 
   const handlePrevious = useCallback(() => {
-    const stepOrder: WizardStep[] = ['plot-size', 'house-shape', 'add-doors', 'walls', 'export-save'];
+    const stepOrder: WizardStep[] = ['plot-size', 'house-shape', 'add-doors', 'walls', 'add-driveways', 'add-pathways', 'export-save'];
     const currentIndex = stepOrder.indexOf(currentStep);
-    
+
     if (currentIndex > 0) {
       setCurrentStep(stepOrder[currentIndex - 1]);
     }
@@ -305,6 +322,48 @@ export default function Floorplan() {
     }
   }, [doors, selectedDoorId]);
 
+  // Driveway Management
+  const handleStartDrivewayDrawing = useCallback((widthType: DrivewayWidth, surfaceType: DrivewaySurface) => {
+    setDrivewayDrawingMode({ active: true, widthType, surfaceType });
+    setActiveTool('rectangle');
+    toast({
+      title: "Driveway Drawing Mode",
+      description: "Click and drag on the canvas to draw a driveway rectangle",
+    });
+  }, [toast]);
+
+  const handleUpdateDriveway = useCallback((drivewayId: string, updates: Partial<Driveway>) => {
+    setDriveways(driveways.map(d => d.id === drivewayId ? { ...d, ...updates } : d));
+  }, [driveways]);
+
+  const handleDeleteDriveway = useCallback((drivewayId: string) => {
+    setDriveways(driveways.filter(d => d.id !== drivewayId));
+    if (selectedDrivewayId === drivewayId) {
+      setSelectedDrivewayId(null);
+    }
+  }, [driveways, selectedDrivewayId]);
+
+  // Pathway Management
+  const handleStartPathwayDrawing = useCallback((width: number, surfaceType: PathwaySurface) => {
+    setPathwayDrawingMode({ active: true, width, surfaceType });
+    setActiveTool('freehand');
+    toast({
+      title: "Pathway Drawing Mode",
+      description: "Click and hold to draw a freehand curved pathway",
+    });
+  }, [toast]);
+
+  const handleUpdatePathway = useCallback((pathwayId: string, updates: Partial<Pathway>) => {
+    setPathways(pathways.map(p => p.id === pathwayId ? { ...p, ...updates } : p));
+  }, [pathways]);
+
+  const handleDeletePathway = useCallback((pathwayId: string) => {
+    setPathways(pathways.filter(p => p.id !== pathwayId));
+    if (selectedPathwayId === pathwayId) {
+      setSelectedPathwayId(null);
+    }
+  }, [pathways, selectedPathwayId]);
+
   // Shape Updates
   const handleUpdateShape = useCallback((updates: Partial<FloorplanShape>) => {
     if (!selectedShapeId) return;
@@ -339,24 +398,27 @@ export default function Floorplan() {
   // Export
   const handleExport = useCallback(async (options: ExportOptions) => {
     try {
-      const result = await prepareExport.mutateAsync({
-        shapes,
-        options,
-      });
-      
-      console.log('Export data prepared:', result);
       toast({
-        title: "Export Ready",
-        description: `${options.format.toUpperCase()} export prepared at ${options.dpi} DPI`,
+        title: "Exporting...",
+        description: "Preparing your floorplan for download",
+      });
+
+      await exportFloorplan(shapes, doors, driveways, pathways, options);
+
+      const skinMode = options.includeSkins ? 'with visual skins' : 'code line structure only';
+      toast({
+        title: "Export Complete",
+        description: `${options.format.toUpperCase()} downloaded successfully (${skinMode})`,
       });
     } catch (error) {
+      console.error('Export error:', error);
       toast({
         title: "Export Failed",
-        description: "Failed to prepare export data",
+        description: error instanceof Error ? error.message : "Failed to export floorplan",
         variant: "destructive",
       });
     }
-  }, [shapes, prepareExport, toast]);
+  }, [shapes, doors, driveways, pathways, toast]);
 
   // Save
   const handleSave = useCallback(async () => {
@@ -476,6 +538,10 @@ export default function Floorplan() {
         return 'Add doors to your house walls. Click a wall segment to place doors.';
       case 'walls':
         return 'Draw walls using the polygon tool. Walls will be drawn in purple.';
+      case 'add-driveways':
+        return 'Add driveways to your property. Choose width and surface type, then draw on canvas.';
+      case 'add-pathways':
+        return 'Add pathways to your property. Choose width and surface type, then draw freehand curved paths.';
       case 'export-save':
         return 'Export your floorplan or save your progress';
     }
@@ -542,6 +608,18 @@ export default function Floorplan() {
               onToolChange={setActiveTool}
             />
           )}
+          {currentStep === 'add-driveways' && (
+            <AddDrivewaysPanel
+              onStartDrawing={handleStartDrivewayDrawing}
+              isDrawingMode={drivewayDrawingMode.active}
+            />
+          )}
+          {currentStep === 'add-pathways' && (
+            <AddPathwaysPanel
+              onStartDrawing={handleStartPathwayDrawing}
+              isDrawingMode={pathwayDrawingMode.active}
+            />
+          )}
           {currentStep === 'export-save' && (
             <div className="p-4">
               <h3 className="text-base font-semibold mb-4">Export & Save</h3>
@@ -565,19 +643,29 @@ export default function Floorplan() {
             <FloorplanCanvas
               shapes={shapes}
               doors={doors}
+              driveways={driveways}
+              pathways={pathways}
               viewTransform={viewTransform}
               selectedShapeId={selectedShapeId}
               selectedDoorId={selectedDoorId}
+              selectedDrivewayId={selectedDrivewayId}
+              selectedPathwayId={selectedPathwayId}
               activeTool={activeTool}
               gridEnabled={gridEnabled}
               snapEnabled={snapEnabled}
               currentStep={currentStep}
               doorPlacementMode={doorPlacementMode}
+              drivewayDrawingMode={drivewayDrawingMode}
+              pathwayDrawingMode={pathwayDrawingMode}
               onShapesChange={setShapes}
               onDoorsChange={setDoors}
+              onDrivewaysChange={setDriveways}
+              onPathwaysChange={setPathways}
               onViewTransformChange={setViewTransform}
               onSelectShape={setSelectedShapeId}
               onSelectDoor={setSelectedDoorId}
+              onSelectDriveway={setSelectedDrivewayId}
+              onSelectPathway={setSelectedPathwayId}
               onPlaceDoor={handlePlaceDoor}
             />
           </div>

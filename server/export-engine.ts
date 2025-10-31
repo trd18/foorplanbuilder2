@@ -1,5 +1,8 @@
 import {
   type FloorplanShape,
+  type Door,
+  type Driveway,
+  type Pathway,
   type ExportOptions,
   type Point,
   MM_TO_INCHES,
@@ -73,12 +76,19 @@ export interface ExportCanvasData {
   width: number;
   height: number;
   shapes: FloorplanShape[];
+  doors: Door[];
+  driveways: Driveway[];
+  pathways: Pathway[];
   includeGrid: boolean;
   includeMeasurements: boolean;
+  includeSkins: boolean;
 }
 
 export function prepareExportData(
   shapes: FloorplanShape[],
+  doors: Door[],
+  driveways: Driveway[],
+  pathways: Pathway[],
   options: ExportOptions
 ): ExportCanvasData {
   const dpi = parseInt(options.dpi);
@@ -91,8 +101,12 @@ export function prepareExportData(
     width,
     height,
     shapes,
+    doors,
+    driveways,
+    pathways,
     includeGrid: options.includeGrid,
     includeMeasurements: options.includeMeasurements,
+    includeSkins: options.includeSkins,
   };
 }
 

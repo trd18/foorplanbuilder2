@@ -12,7 +12,9 @@ const steps: StepConfig[] = [
   { id: 'house-shape', label: 'House Shape', number: 2 },
   { id: 'add-doors', label: 'Add Doors', number: 3 },
   { id: 'walls', label: 'Walls', number: 4 },
-  { id: 'export-save', label: 'Export/Save', number: 5 },
+  { id: 'add-driveways', label: 'Driveways', number: 5 },
+  { id: 'add-pathways', label: 'Pathways', number: 6 },
+  { id: 'export-save', label: 'Export/Save', number: 7 },
 ];
 
 interface WizardStepsProps {

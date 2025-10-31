@@ -202,24 +202,25 @@ function drawRoofSection(
   ctx: CanvasRenderingContext2D,
   section: RoofSection,
   viewTransform: ViewTransform,
-  canvasSize: { width: number; height: number }
+  canvasSize: { width: number; height: number },
+  dpi: number
 ) {
   const { bounds, center, width, height } = section;
   
   const isWider = width > height;
   const ridgeOffset = (isWider ? height : width) * ROOF_RIDGE_OFFSET;
   
-  const topLeft = worldToCanvas(bounds.min, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
-  const topRight = worldToCanvas({ x: bounds.max.x, y: bounds.min.y }, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
-  const bottomLeft = worldToCanvas({ x: bounds.min.x, y: bounds.max.y }, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
-  const bottomRight = worldToCanvas(bounds.max, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
-  
+  const topLeft = worldToCanvas(bounds.min, viewTransform, dpi, canvasSize.width, canvasSize.height);
+  const topRight = worldToCanvas({ x: bounds.max.x, y: bounds.min.y }, viewTransform, dpi, canvasSize.width, canvasSize.height);
+  const bottomLeft = worldToCanvas({ x: bounds.min.x, y: bounds.max.y }, viewTransform, dpi, canvasSize.width, canvasSize.height);
+  const bottomRight = worldToCanvas(bounds.max, viewTransform, dpi, canvasSize.width, canvasSize.height);
+
   let ridge1: Point, ridge2: Point;
-  
+
   if (isWider) {
     const ridgeYWorld = center.y - ridgeOffset;
-    ridge1 = worldToCanvas({ x: bounds.min.x, y: ridgeYWorld }, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
-    ridge2 = worldToCanvas({ x: bounds.max.x, y: ridgeYWorld }, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
+    ridge1 = worldToCanvas({ x: bounds.min.x, y: ridgeYWorld }, viewTransform, dpi, canvasSize.width, canvasSize.height);
+    ridge2 = worldToCanvas({ x: bounds.max.x, y: ridgeYWorld }, viewTransform, dpi, canvasSize.width, canvasSize.height);
     
     ctx.fillStyle = ROOF_TILE_LIGHT;
     ctx.beginPath();
@@ -264,8 +265,8 @@ function drawRoofSection(
     ctx.fill();
   } else {
     const ridgeXWorld = center.x - ridgeOffset;
-    ridge1 = worldToCanvas({ x: ridgeXWorld, y: bounds.min.y }, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
-    ridge2 = worldToCanvas({ x: ridgeXWorld, y: bounds.max.y }, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
+    ridge1 = worldToCanvas({ x: ridgeXWorld, y: bounds.min.y }, viewTransform, dpi, canvasSize.width, canvasSize.height);
+    ridge2 = worldToCanvas({ x: ridgeXWorld, y: bounds.max.y }, viewTransform, dpi, canvasSize.width, canvasSize.height);
     
     ctx.fillStyle = ROOF_TILE_LIGHT;
     ctx.beginPath();
@@ -349,24 +350,25 @@ export function drawRoof(
   shape: FloorplanShape,
   viewTransform: ViewTransform,
   canvasSize: { width: number; height: number },
-  opacity: number = 0.9
+  opacity: number = 0.9,
+  dpi: number = DEFAULT_EDITING_DPI
 ) {
   if (shape.layer !== 'house') {
     return;
   }
-  
+
   const sections = detectRoofSections(shape);
   if (sections.length === 0) {
     return;
   }
-  
+
   ctx.save();
   ctx.globalAlpha = opacity;
-  
+
   // Apply rotation if present
   if (shape.rotation) {
-    const canvasVertices = shape.vertices.map(v => 
-      worldToCanvas(v, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height)
+    const canvasVertices = shape.vertices.map(v =>
+      worldToCanvas(v, viewTransform, dpi, canvasSize.width, canvasSize.height)
     );
     const xs = canvasVertices.map(v => v.x);
     const ys = canvasVertices.map(v => v.y);
@@ -379,7 +381,7 @@ export function drawRoof(
   }
   
   for (const section of sections) {
-    drawRoofSection(ctx, section, viewTransform, canvasSize);
+    drawRoofSection(ctx, section, viewTransform, canvasSize, dpi);
   }
   
   ctx.restore();
