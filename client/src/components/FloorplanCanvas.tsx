@@ -13,6 +13,9 @@ import {
   type DrivewaySurface,
   type Pathway,
   type PathwaySurface,
+  type Patio,
+  type PatioWidth,
+  type PatioSurface,
   DEFAULT_EDITING_DPI,
   A2_WIDTH_FT,
   A2_HEIGHT_FT,
@@ -20,6 +23,7 @@ import {
   SNAP_THRESHOLD_FT,
   STEP_COLORS,
   DRIVEWAY_WIDTHS,
+  PATIO_WIDTHS,
 } from "@shared/schema";
 import {
   worldToCanvas,
@@ -32,7 +36,8 @@ import {
 import { drawRoof } from "@/lib/roof-renderer";
 import { drawWallSkin } from "@/lib/wall-renderer";
 import { drawDrivewayStructure, drawDrivewaySkin } from "@/lib/driveway-renderer";
-import { drawPathwayStructure, drawPathwaySkin } from "@/lib/pathway-renderer";
+import { drawPathwayStructure, drawPathwaySkin, findPathwayAtPoint, smoothPathway, drawPathwaySelection } from "@/lib/pathway-renderer";
+import { drawPatioStructure, drawPatioSkin, drawPatioHandles, drawPatioLabels, findPatioAtPoint, findPatioHandle } from "@/lib/patio-renderer";
 import { drawShape } from "@/lib/shape-renderer";
 import { improvedTransformVertices } from "@/lib/improved-transform";
 import {
@@ -51,11 +56,13 @@ interface FloorplanCanvasProps {
   doors: Door[];
   driveways: Driveway[];
   pathways: Pathway[];
+  patios: Patio[];
   viewTransform: ViewTransform;
   selectedShapeId: string | null;
   selectedDoorId: string | null;
   selectedDrivewayId: string | null;
   selectedPathwayId: string | null;
+  selectedPatioId: string | null;
   activeTool: ToolType;
   gridEnabled: boolean;
   snapEnabled: boolean;
@@ -63,15 +70,18 @@ interface FloorplanCanvasProps {
   doorPlacementMode: { active: boolean; doorType: DoorType; width: number };
   drivewayDrawingMode: { active: boolean; widthType: DrivewayWidth; surfaceType: DrivewaySurface };
   pathwayDrawingMode: { active: boolean; width: number; surfaceType: PathwaySurface };
+  patioDrawingMode: { active: boolean; widthType: PatioWidth; surfaceType: PatioSurface };
   onShapesChange: (shapes: FloorplanShape[]) => void;
   onDoorsChange: (doors: Door[]) => void;
   onDrivewaysChange: (driveways: Driveway[]) => void;
   onPathwaysChange: (pathways: Pathway[]) => void;
+  onPatiosChange: (patios: Patio[]) => void;
   onViewTransformChange: (transform: ViewTransform) => void;
   onSelectShape: (id: string | null) => void;
   onSelectDoor: (id: string | null) => void;
   onSelectDriveway: (id: string | null) => void;
   onSelectPathway: (id: string | null) => void;
+  onSelectPatio: (id: string | null) => void;
   onPlaceDoor: (door: Door) => void;
 }
 
@@ -80,11 +90,13 @@ export function FloorplanCanvas({
   doors,
   driveways,
   pathways,
+  patios,
   viewTransform,
   selectedShapeId,
   selectedDoorId,
   selectedDrivewayId,
   selectedPathwayId,
+  selectedPatioId,
   activeTool,
   gridEnabled,
   snapEnabled,
@@ -92,15 +104,18 @@ export function FloorplanCanvas({
   doorPlacementMode,
   drivewayDrawingMode,
   pathwayDrawingMode,
+  patioDrawingMode,
   onShapesChange,
   onDoorsChange,
   onDrivewaysChange,
   onPathwaysChange,
+  onPatiosChange,
   onViewTransformChange,
   onSelectShape,
   onSelectDoor,
   onSelectDriveway,
   onSelectPathway,
+  onSelectPatio,
   onPlaceDoor,
 }: FloorplanCanvasProps) {
   const { toast } = useToast();
@@ -186,27 +201,13 @@ export function FloorplanCanvas({
       }
     });
 
-    // Draw all shapes with roofs and walls
+    // Draw all shapes - roofs and skins first
     shapes.forEach(shape => {
-      // Draw roof skin first (underneath the shape outline)
+      // Draw roof skin first (underneath everything)
       drawRoof(ctx, shape, viewTransform, canvasSize);
-
-      // Draw the shape outline first
-      const isHovered = shape.id === hoveredShapeId && activeTool === 'select' && !selectedShapeId;
-      drawShape(ctx, shape, viewTransform, shape.id === selectedShapeId, canvasSize, isHovered);
-
-      // Draw wall skin AFTER shape outline (so it covers the purple line)
-      drawWallSkin(ctx, shape, viewTransform, canvasSize);
-
-      // Finally draw measurements on top - only when selected or being dragged
-      const isBeingDragged = dragState?.shapeId === shape.id;
-      const isSelected = shape.id === selectedShapeId;
-      if (shape.labelVisibility && (isSelected || isBeingDragged)) {
-        drawMeasurements(ctx, shape, viewTransform, canvasSize);
-      }
     });
 
-    // Draw driveways (after walls, before pathways)
+    // Draw driveways (after roofs, before pathways)
     driveways.forEach(driveway => {
       // Draw driveway skin first
       drawDrivewaySkin(ctx, driveway, viewTransform, canvasSize);
@@ -215,13 +216,44 @@ export function FloorplanCanvas({
       drawDrivewayStructure(ctx, driveway, viewTransform, canvasSize);
     });
 
-    // Draw pathways (after driveways, before doors)
+    // Draw pathways (after driveways, before patios)
     pathways.forEach(pathway => {
-      // Draw pathway skin first
+      // Draw selection highlight first if selected
+      if (pathway.id === selectedPathwayId) {
+        drawPathwaySelection(ctx, pathway, viewTransform, canvasSize);
+      }
+
+      // Draw pathway skin
       drawPathwaySkin(ctx, pathway, viewTransform, canvasSize);
 
       // Draw pathway structure (0.25mm grey lines)
       drawPathwayStructure(ctx, pathway, viewTransform, canvasSize);
+    });
+
+    // Draw patios (after pathways, before house walls)
+    patios.forEach(patio => {
+      // Draw patio skin first
+      drawPatioSkin(ctx, patio, viewTransform, canvasSize);
+
+      // Draw patio structure (0.25mm orange lines)
+      drawPatioStructure(ctx, patio, viewTransform, canvasSize);
+    });
+
+    // Draw house/wall shape outlines AFTER patios (so walls overlap patio edges)
+    shapes.forEach(shape => {
+      // Draw the shape outline
+      const isHovered = shape.id === hoveredShapeId && activeTool === 'select' && !selectedShapeId;
+      drawShape(ctx, shape, viewTransform, shape.id === selectedShapeId, canvasSize, isHovered);
+
+      // Draw wall skin AFTER shape outline (so it covers the colored line)
+      drawWallSkin(ctx, shape, viewTransform, canvasSize);
+
+      // Finally draw measurements on top - only when selected or being dragged
+      const isBeingDragged = dragState?.shapeId === shape.id;
+      const isSelected = shape.id === selectedShapeId;
+      if (shape.labelVisibility && (isSelected || isBeingDragged)) {
+        drawMeasurements(ctx, shape, viewTransform, canvasSize);
+      }
     });
 
     // Draw door lines (white lines that interrupt walls) - before door skins
@@ -285,6 +317,16 @@ export function FloorplanCanvas({
       }
     }
 
+    // Draw handles for selected patio
+    if (selectedPatioId) {
+      const patio = patios.find(p => p.id === selectedPatioId);
+      if (patio) {
+        drawPatioHandles(ctx, patio, viewTransform, hoveredHandle, canvasSize);
+        // Draw length labels for selected patio
+        drawPatioLabels(ctx, patio, viewTransform, canvasSize);
+      }
+    }
+
     // Draw live measurement during dragging
     if (liveMeasurement) {
       const canvasPos = worldToCanvas(liveMeasurement.position, viewTransform, DEFAULT_EDITING_DPI, canvasSize.width, canvasSize.height);
@@ -303,7 +345,7 @@ export function FloorplanCanvas({
       ctx.fillStyle = '#ffffff';
       ctx.fillText(liveMeasurement.label, canvasPos.x, canvasPos.y);
     }
-  }, [shapes, doors, driveways, pathways, viewTransform, selectedShapeId, selectedDoorId, selectedDrivewayId, selectedPathwayId, dragState, doorDragState, gridEnabled, isDrawing, currentPoints, activeTool, snapPoint, hoveredHandle, canvasSize, liveMeasurement, previewPoint, hoveredShapeId, hoveredDoorId]);
+  }, [shapes, doors, driveways, pathways, patios, viewTransform, selectedShapeId, selectedDoorId, selectedDrivewayId, selectedPathwayId, selectedPatioId, dragState, doorDragState, gridEnabled, isDrawing, currentPoints, activeTool, snapPoint, hoveredHandle, canvasSize, liveMeasurement, previewPoint, hoveredShapeId, hoveredDoorId]);
 
   const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -355,23 +397,43 @@ export function FloorplanCanvas({
           description: "Door removed successfully",
         });
       } else {
-        const clickedDriveway = findDrivewayAtPoint(driveways, worldPoint);
-        if (clickedDriveway) {
-          onDrivewaysChange(driveways.filter(d => d.id !== clickedDriveway.id));
-          onSelectDriveway(null);
+        const clickedPatio = findPatioAtPoint(patios, worldPoint);
+        if (clickedPatio) {
+          onPatiosChange(patios.filter(p => p.id !== clickedPatio.id));
+          onSelectPatio(null);
           toast({
-            title: "Driveway Deleted",
-            description: "Driveway removed successfully",
+            title: "Patio Deleted",
+            description: "Patio removed successfully",
           });
         } else {
-          const clickedShape = findShapeAtPoint(shapes, worldPoint);
-          if (clickedShape) {
-            onShapesChange(shapes.filter(s => s.id !== clickedShape.id));
-            onSelectShape(null);
+          const clickedPathway = findPathwayAtPoint(pathways, worldPoint);
+          if (clickedPathway) {
+            onPathwaysChange(pathways.filter(p => p.id !== clickedPathway.id));
+            onSelectPathway(null);
             toast({
-              title: "Shape Deleted",
-              description: "Shape removed successfully",
+              title: "Pathway Deleted",
+              description: "Pathway removed successfully",
             });
+          } else {
+            const clickedDriveway = findDrivewayAtPoint(driveways, worldPoint);
+            if (clickedDriveway) {
+              onDrivewaysChange(driveways.filter(d => d.id !== clickedDriveway.id));
+              onSelectDriveway(null);
+              toast({
+                title: "Driveway Deleted",
+                description: "Driveway removed successfully",
+              });
+            } else {
+              const clickedShape = findShapeAtPoint(shapes, worldPoint);
+              if (clickedShape) {
+                onShapesChange(shapes.filter(s => s.id !== clickedShape.id));
+                onSelectShape(null);
+                toast({
+                  title: "Shape Deleted",
+                  description: "Shape removed successfully",
+                });
+              }
+            }
           }
         }
       }
@@ -406,6 +468,26 @@ export function FloorplanCanvas({
           startPoint: worldPoint,
         });
         return;
+      }
+
+      // Check if clicking on a handle of the selected patio
+      if (selectedPatioId) {
+        const patio = patios.find(p => p.id === selectedPatioId);
+        if (patio) {
+          const handle = findPatioHandle(patio, canvasPoint, viewTransform, canvasSize);
+          if (handle) {
+            // Start patio handle drag
+            setDragState({
+              shapeId: patio.id,
+              handle,
+              startPoint: worldPoint,
+              originalVertices: [...patio.vertices],
+              shiftKey: e.shiftKey,
+              altKey: e.altKey,
+            });
+            return;
+          }
+        }
       }
 
       // Check if clicking on a handle of the selected driveway
@@ -448,12 +530,36 @@ export function FloorplanCanvas({
         }
       }
 
+      // Check if clicking on a patio
+      const clickedPatio = findPatioAtPoint(patios, worldPoint);
+      if (clickedPatio) {
+        onSelectPatio(clickedPatio.id);
+        onSelectShape(null);
+        onSelectDoor(null);
+        onSelectDriveway(null);
+        onSelectPathway(null);
+        return;
+      }
+
+      // Check if clicking on a pathway
+      const clickedPathway = findPathwayAtPoint(pathways, worldPoint);
+      if (clickedPathway) {
+        onSelectPathway(clickedPathway.id);
+        onSelectShape(null);
+        onSelectDoor(null);
+        onSelectDriveway(null);
+        onSelectPatio(null);
+        return;
+      }
+
       // Check if clicking on a driveway
       const clickedDriveway = findDrivewayAtPoint(driveways, worldPoint);
       if (clickedDriveway) {
         onSelectDriveway(clickedDriveway.id);
         onSelectShape(null);
         onSelectDoor(null);
+        onSelectPatio(null);
+        onSelectPathway(null);
         return;
       }
 
@@ -463,10 +569,14 @@ export function FloorplanCanvas({
         onSelectShape(clickedShape.id);
         onSelectDoor(null);
         onSelectDriveway(null);
+        onSelectPatio(null);
+        onSelectPathway(null);
       } else {
         onSelectShape(null);
         onSelectDoor(null);
         onSelectDriveway(null);
+        onSelectPatio(null);
+        onSelectPathway(null);
       }
     } else {
       // Drawing mode (rectangle, polygon, line, freehand)
@@ -481,7 +591,7 @@ export function FloorplanCanvas({
         setCurrentPoints([point]);
       }
     }
-  }, [activeTool, viewTransform, shapes, doors, driveways, snapEnabled, onSelectShape, onSelectDoor, onSelectDriveway, selectedShapeId, selectedDoorId, selectedDrivewayId, canvasSize, spacePressed, isDrawing, doorPlacementMode, onPlaceDoor, onDoorsChange, onShapesChange, toast]);
+  }, [activeTool, viewTransform, shapes, doors, driveways, patios, snapEnabled, onSelectShape, onSelectDoor, onSelectDriveway, onSelectPatio, selectedShapeId, selectedDoorId, selectedDrivewayId, selectedPatioId, canvasSize, spacePressed, isDrawing, doorPlacementMode, onPlaceDoor, onDoorsChange, onShapesChange, onPatiosChange, toast]);
 
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
@@ -571,6 +681,50 @@ export function FloorplanCanvas({
 
     // Handle dragging transform handles
     if (dragState) {
+      // Check if it's a patio being transformed
+      const patio = patios.find(p => p.id === dragState.shapeId);
+      if (patio) {
+        // Handle vertex dragging for patios
+        if (dragState.handle.startsWith('vertex-')) {
+          const vertexIndex = parseInt(dragState.handle.split('-')[1]);
+          const newVertices = [...patio.vertices];
+          newVertices[vertexIndex] = worldPoint;
+
+          const updatedPatios = patios.map(p =>
+            p.id === dragState.shapeId ? { ...p, vertices: newVertices } : p
+          );
+          onPatiosChange(updatedPatios);
+        }
+        // Handle edge midpoint dragging for patios (stretching)
+        else if (dragState.handle.startsWith('edge-')) {
+          const edgeIndex = parseInt(dragState.handle.split('-')[1]);
+          const nextIndex = (edgeIndex + 1) % patio.vertices.length;
+
+          // Calculate the movement delta
+          const delta = {
+            x: worldPoint.x - dragState.startPoint.x,
+            y: worldPoint.y - dragState.startPoint.y,
+          };
+
+          // Move both vertices of the edge
+          const newVertices = [...patio.vertices];
+          newVertices[edgeIndex] = {
+            x: dragState.originalVertices[edgeIndex].x + delta.x,
+            y: dragState.originalVertices[edgeIndex].y + delta.y,
+          };
+          newVertices[nextIndex] = {
+            x: dragState.originalVertices[nextIndex].x + delta.x,
+            y: dragState.originalVertices[nextIndex].y + delta.y,
+          };
+
+          const updatedPatios = patios.map(p =>
+            p.id === dragState.shapeId ? { ...p, vertices: newVertices } : p
+          );
+          onPatiosChange(updatedPatios);
+        }
+        return;
+      }
+
       // Check if it's a driveway being transformed
       const driveway = driveways.find(d => d.id === dragState.shapeId);
       if (driveway) {
@@ -642,6 +796,19 @@ export function FloorplanCanvas({
       return;
     }
 
+    // Update hovered handle for patio
+    if (selectedPatioId && activeTool === 'select') {
+      const patio = patios.find(p => p.id === selectedPatioId);
+      if (patio) {
+        const handle = findPatioHandle(patio, canvasPoint, viewTransform, canvasSize);
+        if (handle) {
+          setHoveredHandle({ shapeId: patio.id, handle });
+        } else {
+          setHoveredHandle(null);
+        }
+      }
+    }
+
     // Update hovered handle for driveway
     if (selectedDrivewayId && activeTool === 'select') {
       const driveway = driveways.find(d => d.id === selectedDrivewayId);
@@ -702,7 +869,7 @@ export function FloorplanCanvas({
         setSnapPoint(snap);
       }
     }
-  }, [isDrawing, activeTool, viewTransform, snapEnabled, shapes, doors, driveways, dragState, doorDragState, selectedShapeId, selectedDrivewayId, onShapesChange, onDoorsChange, onDrivewaysChange, canvasSize, isPanning, panStart, onViewTransformChange, pathwayDrawingMode]);
+  }, [isDrawing, activeTool, viewTransform, snapEnabled, shapes, doors, driveways, patios, dragState, doorDragState, selectedShapeId, selectedDrivewayId, selectedPatioId, onShapesChange, onDoorsChange, onDrivewaysChange, onPatiosChange, canvasSize, isPanning, panStart, onViewTransformChange, pathwayDrawingMode]);
 
   const handleMouseUp = useCallback(() => {
     // Clear pan state
@@ -733,12 +900,15 @@ export function FloorplanCanvas({
     if (isDrawing && currentPoints.length >= 2) {
       // Check if we're in pathway drawing mode
       if (pathwayDrawingMode.active && activeTool === 'freehand') {
-        // Create pathway with freehand curved path
+        // Apply smoothing to reduce jitter and micro-movements
+        const smoothedVertices = smoothPathway(currentPoints, 0.3); // 0.3 feet minimum distance
+
+        // Create pathway with smoothed freehand curved path
         const newPathway: Pathway = {
           id: crypto.randomUUID(),
           width: pathwayDrawingMode.width,
           surfaceType: pathwayDrawingMode.surfaceType,
-          vertices: currentPoints,
+          vertices: smoothedVertices,
           rotation: 0,
           layer: 'pathway',
         };
@@ -776,6 +946,32 @@ export function FloorplanCanvas({
           title: "Driveway Added",
           description: `${drivewayDrawingMode.widthType.charAt(0).toUpperCase() + drivewayDrawingMode.widthType.slice(1)} car driveway with ${drivewayDrawingMode.surfaceType} surface`,
         });
+      }
+      // Check if we're in patio drawing mode
+      else if (patioDrawingMode.active && activeTool === 'rectangle') {
+        // Create patio with constrained width
+        const rectVertices = createRectangleVertices(currentPoints);
+        const patioWidth = PATIO_WIDTHS[patioDrawingMode.widthType];
+
+        // Constrain the rectangle to have the specified width
+        const constrainedVertices = constrainRectangleWidth(rectVertices, patioWidth);
+
+        const newPatio: Patio = {
+          id: crypto.randomUUID(),
+          widthType: patioDrawingMode.widthType,
+          surfaceType: patioDrawingMode.surfaceType,
+          vertices: constrainedVertices,
+          rotation: 0,
+          layer: 'patio',
+        };
+
+        onPatiosChange([...patios, newPatio]);
+        onSelectPatio(newPatio.id);
+
+        toast({
+          title: "Patio Added",
+          description: `${patioDrawingMode.widthType.charAt(0).toUpperCase() + patioDrawingMode.widthType.slice(1)} patio with ${patioDrawingMode.surfaceType} surface`,
+        });
       } else {
         // Regular shape creation
         // Determine stroke color based on current wizard step
@@ -812,14 +1008,14 @@ export function FloorplanCanvas({
 
   const handleDoubleClick = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
     e.preventDefault();
-    
+
     // Finish polyline drawing on double-click
     if (isDrawing && activeTool === 'polygon' && currentPoints.length >= 2) {
-      // Determine stroke color based on current wizard step
+      // Regular shape drawing
       const strokeColor = STEP_COLORS[currentStep];
       const layer = currentStep === 'plot-size' ? 'plot' : currentStep === 'house-shape' ? 'house' : currentStep === 'walls' ? 'wall' : 'default';
       const name = currentStep === 'plot-size' ? 'Plot Boundary' : currentStep === 'house-shape' ? 'House' : currentStep === 'walls' ? 'Wall' : undefined;
-      
+
       const newShape: FloorplanShape = {
         id: crypto.randomUUID(),
         type: 'polygon',
@@ -835,13 +1031,13 @@ export function FloorplanCanvas({
 
       onShapesChange([...shapes, newShape]);
       onSelectShape(newShape.id);
-      
+
       setIsDrawing(false);
       setCurrentPoints([]);
       setSnapPoint(null);
       setPreviewPoint(null);
     }
-  }, [isDrawing, activeTool, currentPoints, shapes, onShapesChange, onSelectShape, currentStep]);
+  }, [isDrawing, activeTool, currentPoints, shapes, onShapesChange, onSelectShape, currentStep, toast]);
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     // Spacebar: enable pan mode
@@ -850,13 +1046,33 @@ export function FloorplanCanvas({
       setSpacePressed(true);
     }
 
-    // Delete: delete selected shape
-    if ((e.key === 'Delete' || e.key === 'Backspace') && selectedShapeId && !isDrawing) {
+    // Delete: delete selected shape, driveway, pathway, or patio
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !isDrawing) {
       e.preventDefault();
-      const updatedShapes = shapes.filter(s => s.id !== selectedShapeId);
-      onShapesChange(updatedShapes);
-      onSelectShape(null);
-      return;
+      if (selectedPatioId) {
+        const updatedPatios = patios.filter(p => p.id !== selectedPatioId);
+        onPatiosChange(updatedPatios);
+        onSelectPatio(null);
+        return;
+      }
+      if (selectedPathwayId) {
+        const updatedPathways = pathways.filter(p => p.id !== selectedPathwayId);
+        onPathwaysChange(updatedPathways);
+        onSelectPathway(null);
+        return;
+      }
+      if (selectedDrivewayId) {
+        const updatedDriveways = driveways.filter(d => d.id !== selectedDrivewayId);
+        onDrivewaysChange(updatedDriveways);
+        onSelectDriveway(null);
+        return;
+      }
+      if (selectedShapeId) {
+        const updatedShapes = shapes.filter(s => s.id !== selectedShapeId);
+        onShapesChange(updatedShapes);
+        onSelectShape(null);
+        return;
+      }
     }
 
     // Escape: cancel current drawing or deselect
@@ -868,6 +1084,9 @@ export function FloorplanCanvas({
         setPreviewPoint(null);
       } else {
         onSelectShape(null);
+        onSelectDriveway(null);
+        onSelectPatio(null);
+        onSelectPathway(null);
       }
     }
 
@@ -880,11 +1099,12 @@ export function FloorplanCanvas({
     // Enter: finish polyline drawing
     if (e.key === 'Enter' && isDrawing && activeTool === 'polygon' && currentPoints.length >= 2) {
       e.preventDefault();
-      
+
+      // Regular shape drawing
       const strokeColor = STEP_COLORS[currentStep];
       const layer = currentStep === 'plot-size' ? 'plot' : currentStep === 'house-shape' ? 'house' : currentStep === 'walls' ? 'wall' : 'default';
       const name = currentStep === 'plot-size' ? 'Plot Boundary' : currentStep === 'house-shape' ? 'House' : currentStep === 'walls' ? 'Wall' : undefined;
-      
+
       const newShape: FloorplanShape = {
         id: crypto.randomUUID(),
         type: 'polygon',
@@ -900,13 +1120,13 @@ export function FloorplanCanvas({
 
       onShapesChange([...shapes, newShape]);
       onSelectShape(newShape.id);
-      
+
       setIsDrawing(false);
       setCurrentPoints([]);
       setSnapPoint(null);
       setPreviewPoint(null);
     }
-  }, [isDrawing, activeTool, currentPoints, shapes, onShapesChange, onSelectShape, currentStep, spacePressed, selectedShapeId]);
+  }, [isDrawing, activeTool, currentPoints, shapes, driveways, pathways, patios, onShapesChange, onSelectShape, onDrivewaysChange, onSelectDriveway, onPathwaysChange, onSelectPathway, onPatiosChange, onSelectPatio, currentStep, spacePressed, selectedShapeId, selectedDrivewayId, selectedPathwayId, selectedPatioId, patioDrawingMode, toast]);
 
   const handleKeyUp = useCallback((e: KeyboardEvent) => {
     // Spacebar: disable pan mode

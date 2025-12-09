@@ -107,6 +107,33 @@ export const Pathway = z.object({
 export type Pathway = z.infer<typeof Pathway>;
 
 // ============================================
+// PATIO TYPES
+// ============================================
+
+export const PatioWidth = z.enum(['small', 'medium', 'large']);
+export type PatioWidth = z.infer<typeof PatioWidth>;
+
+export const PatioSurface = z.enum(['wooden', 'marble', 'concrete']);
+export type PatioSurface = z.infer<typeof PatioSurface>;
+
+export const Patio = z.object({
+  id: z.string(),
+  widthType: PatioWidth,
+  surfaceType: PatioSurface,
+  vertices: z.array(Point), // 4 vertices forming a rectangle
+  rotation: z.number().default(0),
+  layer: z.literal('patio'),
+});
+export type Patio = z.infer<typeof Patio>;
+
+// Patio width in feet based on type
+export const PATIO_WIDTHS = {
+  'small': 8,   // Small patio: 8 feet
+  'medium': 12, // Medium patio: 12 feet
+  'large': 16,  // Large patio: 16 feet
+} as const;
+
+// ============================================
 // WIZARD & PROJECT TYPES
 // ============================================
 
@@ -117,6 +144,7 @@ export const WizardStep = z.enum([
   'walls',
   'add-driveways',
   'add-pathways',
+  'add-patios',
   'export-save',
 ]);
 export type WizardStep = z.infer<typeof WizardStep>;
@@ -129,6 +157,7 @@ export const FloorplanProject = z.object({
   doors: z.array(Door).default([]),
   driveways: z.array(Driveway).default([]),
   pathways: z.array(Pathway).default([]),
+  patios: z.array(Patio).default([]),
   viewTransform: ViewTransform,
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -270,5 +299,6 @@ export const STEP_COLORS = {
   'walls': '#9333ea',         // Purple for walls
   'add-driveways': '#78716c', // Stone gray for driveways
   'add-pathways': '#92400e',  // Brown for pathways
+  'add-patios': '#ea580c',    // Orange for patios
   'export-save': '#000000',   // Black for export
 } as const;

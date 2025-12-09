@@ -6,6 +6,7 @@ import { AddDoorsPanel } from "@/components/AddDoorsPanel";
 import { WallsPanel } from "@/components/WallsPanel";
 import { AddDrivewaysPanel } from "@/components/AddDrivewaysPanel";
 import { AddPathwaysPanel } from "@/components/AddPathwaysPanel";
+import { PatioPanel } from "@/components/PatioPanel";
 import { FloorplanCanvas } from "@/components/FloorplanCanvas";
 import { PropertiesPanel } from "@/components/PropertiesPanel";
 import { Toolbar } from "@/components/Toolbar";
@@ -27,6 +28,9 @@ import {
   type DrivewaySurface,
   type Pathway,
   type PathwaySurface,
+  type Patio,
+  type PatioWidth,
+  type PatioSurface,
   A2_WIDTH_FT,
   A2_HEIGHT_FT,
 } from "@shared/schema";
@@ -51,11 +55,13 @@ export default function Floorplan() {
   const [doors, setDoors] = useState<Door[]>([]);
   const [driveways, setDriveways] = useState<Driveway[]>([]);
   const [pathways, setPathways] = useState<Pathway[]>([]);
+  const [patios, setPatios] = useState<Patio[]>([]);
   const [viewTransform, setViewTransform] = useState<ViewTransform>(initialViewTransform);
   const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null);
   const [selectedDoorId, setSelectedDoorId] = useState<string | null>(null);
   const [selectedDrivewayId, setSelectedDrivewayId] = useState<string | null>(null);
   const [selectedPathwayId, setSelectedPathwayId] = useState<string | null>(null);
+  const [selectedPatioId, setSelectedPatioId] = useState<string | null>(null);
   const [activeTool, setActiveTool] = useState<ToolType>('select');
   const [gridEnabled, setGridEnabled] = useState(true);
   const [snapEnabled, setSnapEnabled] = useState(true);
@@ -65,10 +71,12 @@ export default function Floorplan() {
   const [doorPlacementMode, setDoorPlacementMode] = useState<{ active: boolean; doorType: DoorType; width: number }>({ active: false, doorType: 'single', width: 3 });
   const [drivewayDrawingMode, setDrivewayDrawingMode] = useState<{ active: boolean; widthType: DrivewayWidth; surfaceType: DrivewaySurface }>({ active: false, widthType: 'single', surfaceType: 'concrete' });
   const [pathwayDrawingMode, setPathwayDrawingMode] = useState<{ active: boolean; width: number; surfaceType: PathwaySurface }>({ active: false, width: 3, surfaceType: 'concrete' });
+  const [patioDrawingMode, setPatioDrawingMode] = useState<{ active: boolean; widthType: PatioWidth; surfaceType: PatioSurface }>({ active: false, widthType: 'small', surfaceType: 'wooden' });
 
   const selectedShape = shapes.find(s => s.id === selectedShapeId) || null;
   const selectedDoor = doors.find(d => d.id === selectedDoorId) || null;
   const selectedDriveway = driveways.find(d => d.id === selectedDrivewayId) || null;
+  const selectedPatio = patios.find(p => p.id === selectedPatioId) || null;
 
   // Initialize project on mount
   useEffect(() => {
@@ -81,6 +89,8 @@ export default function Floorplan() {
             shapes: [],
             doors: [],
             driveways: [],
+            pathways: [],
+            patios: [],
             viewTransform: initialViewTransform,
           });
           setProjectId(result.id);
@@ -93,7 +103,7 @@ export default function Floorplan() {
     initProject();
   }, []);
 
-  // Auto-save when shapes, doors, driveways, or view transform changes
+  // Auto-save when shapes, doors, driveways, pathways, patios, or view transform changes
   useEffect(() => {
     if (projectId) {
       const timeoutId = setTimeout(() => {
@@ -104,6 +114,8 @@ export default function Floorplan() {
             shapes,
             doors,
             driveways,
+            pathways,
+            patios,
             viewTransform,
           },
         });
@@ -111,11 +123,11 @@ export default function Floorplan() {
 
       return () => clearTimeout(timeoutId);
     }
-  }, [shapes, doors, driveways, viewTransform, currentStep, projectId]);
+  }, [shapes, doors, driveways, pathways, patios, viewTransform, currentStep, projectId]);
 
   // Wizard Navigation
   const handleNext = useCallback(() => {
-    const stepOrder: WizardStep[] = ['plot-size', 'house-shape', 'add-doors', 'walls', 'add-driveways', 'add-pathways', 'export-save'];
+    const stepOrder: WizardStep[] = ['plot-size', 'house-shape', 'add-doors', 'walls', 'add-driveways', 'add-pathways', 'add-patios', 'export-save'];
     const currentIndex = stepOrder.indexOf(currentStep);
 
     // Validate current step
@@ -137,7 +149,7 @@ export default function Floorplan() {
   }, [currentStep, completedSteps, shapes.length, toast]);
 
   const handlePrevious = useCallback(() => {
-    const stepOrder: WizardStep[] = ['plot-size', 'house-shape', 'add-doors', 'walls', 'add-driveways', 'add-pathways', 'export-save'];
+    const stepOrder: WizardStep[] = ['plot-size', 'house-shape', 'add-doors', 'walls', 'add-driveways', 'add-pathways', 'add-patios', 'export-save'];
     const currentIndex = stepOrder.indexOf(currentStep);
 
     if (currentIndex > 0) {
@@ -364,6 +376,27 @@ export default function Floorplan() {
     }
   }, [pathways, selectedPathwayId]);
 
+  // Patio Management
+  const handleStartPatioDrawing = useCallback((widthType: PatioWidth, surfaceType: PatioSurface) => {
+    setPatioDrawingMode({ active: true, widthType, surfaceType });
+    setActiveTool('rectangle');
+    toast({
+      title: "Patio Drawing Mode",
+      description: "Draw a rectangle for your patio. The width will be constrained automatically.",
+    });
+  }, [toast]);
+
+  const handleUpdatePatio = useCallback((patioId: string, updates: Partial<Patio>) => {
+    setPatios(patios.map(p => p.id === patioId ? { ...p, ...updates } : p));
+  }, [patios]);
+
+  const handleDeletePatio = useCallback((patioId: string) => {
+    setPatios(patios.filter(p => p.id !== patioId));
+    if (selectedPatioId === patioId) {
+      setSelectedPatioId(null);
+    }
+  }, [patios, selectedPatioId]);
+
   // Shape Updates
   const handleUpdateShape = useCallback((updates: Partial<FloorplanShape>) => {
     if (!selectedShapeId) return;
@@ -403,7 +436,7 @@ export default function Floorplan() {
         description: "Preparing your floorplan for download",
       });
 
-      await exportFloorplan(shapes, doors, driveways, pathways, options);
+      await exportFloorplan(shapes, doors, driveways, pathways, patios, options);
 
       const skinMode = options.includeSkins ? 'with visual skins' : 'code line structure only';
       toast({
@@ -620,6 +653,12 @@ export default function Floorplan() {
               isDrawingMode={pathwayDrawingMode.active}
             />
           )}
+          {currentStep === 'add-patios' && (
+            <PatioPanel
+              onStartDrawing={handleStartPatioDrawing}
+              isDrawingMode={patioDrawingMode.active}
+            />
+          )}
           {currentStep === 'export-save' && (
             <div className="p-4">
               <h3 className="text-base font-semibold mb-4">Export & Save</h3>
@@ -645,11 +684,13 @@ export default function Floorplan() {
               doors={doors}
               driveways={driveways}
               pathways={pathways}
+              patios={patios}
               viewTransform={viewTransform}
               selectedShapeId={selectedShapeId}
               selectedDoorId={selectedDoorId}
               selectedDrivewayId={selectedDrivewayId}
               selectedPathwayId={selectedPathwayId}
+              selectedPatioId={selectedPatioId}
               activeTool={activeTool}
               gridEnabled={gridEnabled}
               snapEnabled={snapEnabled}
@@ -657,15 +698,18 @@ export default function Floorplan() {
               doorPlacementMode={doorPlacementMode}
               drivewayDrawingMode={drivewayDrawingMode}
               pathwayDrawingMode={pathwayDrawingMode}
+              patioDrawingMode={patioDrawingMode}
               onShapesChange={setShapes}
               onDoorsChange={setDoors}
               onDrivewaysChange={setDriveways}
               onPathwaysChange={setPathways}
+              onPatiosChange={setPatios}
               onViewTransformChange={setViewTransform}
               onSelectShape={setSelectedShapeId}
               onSelectDoor={setSelectedDoorId}
               onSelectDriveway={setSelectedDrivewayId}
               onSelectPathway={setSelectedPathwayId}
+              onSelectPatio={setSelectedPatioId}
               onPlaceDoor={handlePlaceDoor}
             />
           </div>

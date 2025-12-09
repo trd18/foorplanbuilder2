@@ -1,4 +1,4 @@
-import { type FloorplanShape, type Door, type Driveway, type Pathway, type ExportOptions, DEFAULT_EDITING_DPI, A2_WIDTH_FT, A2_HEIGHT_FT, MM_TO_INCHES, A2_SHEET_WIDTH_MM, A2_SHEET_HEIGHT_MM } from "@shared/schema";
+import { type FloorplanShape, type Door, type Driveway, type Pathway, type Patio, type ExportOptions, DEFAULT_EDITING_DPI, A2_WIDTH_FT, A2_HEIGHT_FT, MM_TO_INCHES, A2_SHEET_WIDTH_MM, A2_SHEET_HEIGHT_MM } from "@shared/schema";
 import { pixelsPerFoot, worldToCanvas } from "./coordinate-math";
 import { drawShape } from "./shape-renderer";
 import { drawRoof } from "./roof-renderer";
@@ -6,6 +6,7 @@ import { drawWallSkin } from "./wall-renderer";
 import { drawDoorLine, drawDoorSkin } from "./door-renderer";
 import { drawDrivewayStructure, drawDrivewaySkin } from "./driveway-renderer";
 import { drawPathwayStructure, drawPathwaySkin } from "./pathway-renderer";
+import { drawPatioStructure, drawPatioSkin } from "./patio-renderer";
 import jsPDF from 'jspdf';
 
 /**
@@ -16,6 +17,7 @@ export async function exportFloorplan(
   doors: Door[],
   driveways: Driveway[],
   pathways: Pathway[],
+  patios: Patio[],
   options: ExportOptions
 ): Promise<void> {
   const dpi = parseInt(options.dpi);
@@ -59,7 +61,7 @@ export async function exportFloorplan(
     drawGrid(ctx, canvasWidth, canvasHeight, ppf, viewTransform.zoom);
   }
   
-  // Draw all shapes
+  // Draw skins first (grass, roofs)
   shapes.forEach(shape => {
     // Draw grass skin for plot
     if (shape.layer === 'plot' && options.includeSkins) {
@@ -69,14 +71,6 @@ export async function exportFloorplan(
     // Draw roof skin for house
     if (shape.layer === 'house' && options.includeSkins) {
       drawRoof(ctx, shape, viewTransform, canvasSize, 0.9, dpi);
-    }
-
-    // Draw shape outline (always)
-    drawShape(ctx, shape, viewTransform, false, canvasSize, false, dpi);
-
-    // Draw wall skin
-    if (shape.layer === 'wall' && options.includeSkins) {
-      drawWallSkin(ctx, shape, viewTransform, canvasSize, dpi);
     }
   });
 
@@ -94,6 +88,25 @@ export async function exportFloorplan(
       drawPathwaySkin(ctx, pathway, viewTransform, canvasSize, dpi);
     }
     drawPathwayStructure(ctx, pathway, viewTransform, canvasSize, dpi);
+  });
+
+  // Draw patios (before house walls so walls can overlap)
+  patios.forEach(patio => {
+    if (options.includeSkins) {
+      drawPatioSkin(ctx, patio, viewTransform, canvasSize, dpi);
+    }
+    drawPatioStructure(ctx, patio, viewTransform, canvasSize, dpi);
+  });
+
+  // Draw shape outlines and wall skins AFTER patios (so walls overlap patio edges)
+  shapes.forEach(shape => {
+    // Draw shape outline (always)
+    drawShape(ctx, shape, viewTransform, false, canvasSize, false, dpi);
+
+    // Draw wall skin
+    if (shape.layer === 'wall' && options.includeSkins) {
+      drawWallSkin(ctx, shape, viewTransform, canvasSize, dpi);
+    }
   });
 
   // Draw door lines first (white lines that interrupt walls)

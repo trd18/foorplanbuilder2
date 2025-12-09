@@ -81,39 +81,36 @@ export function drawPathwayStructure(
   ctx.save();
   ctx.strokeStyle = '#6b7280'; // Grey color
   ctx.lineWidth = Math.max(1, strokeWidthPx);
-  ctx.lineCap = 'butt'; // Flat ends for clean boundaries
-  ctx.lineJoin = 'miter'; // Sharp corners
+  ctx.lineCap = 'round'; // Round ends for smooth appearance
+  ctx.lineJoin = 'round'; // Smooth corners
 
-  // Draw left edge
+  // Draw the complete pathway outline as a single path
   ctx.beginPath();
+
+  // Start with left edge
   ctx.moveTo(leftSide[0].x, leftSide[0].y);
   for (let i = 1; i < leftSide.length; i++) {
     ctx.lineTo(leftSide[i].x, leftSide[i].y);
   }
-  ctx.stroke();
 
-  // Draw right edge
-  ctx.beginPath();
-  ctx.moveTo(rightSide[0].x, rightSide[0].y);
-  for (let i = 1; i < rightSide.length; i++) {
-    ctx.lineTo(rightSide[i].x, rightSide[i].y);
-  }
-  ctx.stroke();
-
-  // Draw semicircle caps at both ends to close the pathway
-  // Start cap (semicircle connecting leftSide[0] to rightSide[0])
-  const startCenter = canvasVertices[0];
-  ctx.beginPath();
-  const startAngle = Math.atan2(leftSide[0].y - startCenter.y, leftSide[0].x - startCenter.x);
-  ctx.arc(startCenter.x, startCenter.y, halfWidth, startAngle, startAngle + Math.PI, false);
-  ctx.stroke();
-
-  // End cap (semicircle connecting leftSide[last] to rightSide[last])
+  // Add end cap (semicircle at the end)
   const endCenter = canvasVertices[canvasVertices.length - 1];
   const lastIdx = leftSide.length - 1;
-  ctx.beginPath();
   const endAngle = Math.atan2(leftSide[lastIdx].y - endCenter.y, leftSide[lastIdx].x - endCenter.x);
   ctx.arc(endCenter.x, endCenter.y, halfWidth, endAngle, endAngle + Math.PI, false);
+
+  // Draw right edge in reverse (to complete the outline)
+  for (let i = rightSide.length - 1; i >= 0; i--) {
+    ctx.lineTo(rightSide[i].x, rightSide[i].y);
+  }
+
+  // Add start cap (semicircle at the start)
+  const startCenter = canvasVertices[0];
+  const startAngle = Math.atan2(rightSide[0].y - startCenter.y, rightSide[0].x - startCenter.x);
+  ctx.arc(startCenter.x, startCenter.y, halfWidth, startAngle, startAngle + Math.PI, false);
+
+  // Close the path and stroke it as one continuous line
+  ctx.closePath();
   ctx.stroke();
 
   ctx.restore();
@@ -594,5 +591,157 @@ function drawStoneSkin(
 
   ctx.restore();
   ctx.restore();
+}
+
+/**
+ * Find pathway at a given world point
+ */
+export function findPathwayAtPoint(pathways: Pathway[], point: Point): Pathway | null {
+  // Check pathways in reverse order (last drawn = on top)
+  for (let i = pathways.length - 1; i >= 0; i--) {
+    const pathway = pathways[i];
+    if (isPointNearPathway(point, pathway)) {
+      return pathway;
+    }
+  }
+  return null;
+}
+
+/**
+ * Check if a point is near a pathway (within the pathway width)
+ */
+function isPointNearPathway(point: Point, pathway: Pathway): boolean {
+  if (pathway.vertices.length < 2) return false;
+
+  const halfWidth = pathway.width / 2;
+  const threshold = halfWidth + 0.5; // Add small buffer for easier selection
+
+  // Check distance to each segment of the pathway
+  for (let i = 0; i < pathway.vertices.length - 1; i++) {
+    const v1 = pathway.vertices[i];
+    const v2 = pathway.vertices[i + 1];
+
+    const dist = distanceToSegment(point, v1, v2);
+    if (dist <= threshold) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Calculate distance from a point to a line segment
+ */
+function distanceToSegment(point: Point, v1: Point, v2: Point): number {
+  const dx = v2.x - v1.x;
+  const dy = v2.y - v1.y;
+  const lengthSquared = dx * dx + dy * dy;
+
+  if (lengthSquared === 0) {
+    // v1 and v2 are the same point
+    const pdx = point.x - v1.x;
+    const pdy = point.y - v1.y;
+    return Math.sqrt(pdx * pdx + pdy * pdy);
+  }
+
+  // Calculate projection of point onto line segment
+  const t = Math.max(0, Math.min(1,
+    ((point.x - v1.x) * dx + (point.y - v1.y) * dy) / lengthSquared
+  ));
+
+  const projX = v1.x + t * dx;
+  const projY = v1.y + t * dy;
+
+  const pdx = point.x - projX;
+  const pdy = point.y - projY;
+  return Math.sqrt(pdx * pdx + pdy * pdy);
+}
+
+/**
+ * Draw selection highlight for a pathway
+ */
+export function drawPathwaySelection(
+  ctx: CanvasRenderingContext2D,
+  pathway: Pathway,
+  viewTransform: ViewTransform,
+  canvasSize: { width: number; height: number },
+  dpi: number = DEFAULT_EDITING_DPI
+) {
+  if (pathway.vertices.length < 2) return;
+
+  const canvasVertices = pathway.vertices.map(v =>
+    worldToCanvas(v, viewTransform, dpi, canvasSize.width, canvasSize.height)
+  );
+
+  const ppf = pixelsPerFoot(dpi);
+  const widthPx = pathway.width * ppf * viewTransform.zoom;
+
+  ctx.save();
+
+  // Draw a thicker, semi-transparent blue outline to indicate selection
+  ctx.strokeStyle = 'rgba(59, 130, 246, 0.5)'; // blue-500 with transparency
+  ctx.lineWidth = widthPx + 4; // Slightly wider than the pathway
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  ctx.beginPath();
+  ctx.moveTo(canvasVertices[0].x, canvasVertices[0].y);
+  for (let i = 1; i < canvasVertices.length; i++) {
+    ctx.lineTo(canvasVertices[i].x, canvasVertices[i].y);
+  }
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/**
+ * Smooth a path by removing points that are too close together
+ * and applying a simple moving average filter
+ */
+export function smoothPathway(vertices: Point[], minDistance: number = 0.5): Point[] {
+  if (vertices.length < 3) return vertices;
+
+  // Step 1: Remove points that are too close together
+  const filtered: Point[] = [vertices[0]];
+  for (let i = 1; i < vertices.length; i++) {
+    const prev = filtered[filtered.length - 1];
+    const curr = vertices[i];
+    const dx = curr.x - prev.x;
+    const dy = curr.y - prev.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+
+    if (dist >= minDistance) {
+      filtered.push(curr);
+    }
+  }
+
+  // Always include the last point if it's not already there
+  const last = vertices[vertices.length - 1];
+  const filteredLast = filtered[filtered.length - 1];
+  if (last.x !== filteredLast.x || last.y !== filteredLast.y) {
+    filtered.push(last);
+  }
+
+  // Step 2: Apply simple moving average smoothing
+  if (filtered.length < 3) return filtered;
+
+  const smoothed: Point[] = [filtered[0]]; // Keep first point unchanged
+
+  for (let i = 1; i < filtered.length - 1; i++) {
+    const prev = filtered[i - 1];
+    const curr = filtered[i];
+    const next = filtered[i + 1];
+
+    // Simple 3-point moving average
+    smoothed.push({
+      x: (prev.x + curr.x + next.x) / 3,
+      y: (prev.y + curr.y + next.y) / 3,
+    });
+  }
+
+  smoothed.push(filtered[filtered.length - 1]); // Keep last point unchanged
+
+  return smoothed;
 }
 
